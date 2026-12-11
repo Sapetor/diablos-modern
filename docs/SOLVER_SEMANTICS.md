@@ -29,10 +29,10 @@ DSim.execution_batch()                                      src/diablos/core/lib
 | Model form | one ODE `dy/dt = f(t, y)` for the whole diagram | per-block `execute()` calls, one pass per step |
 | Integration | `scipy.integrate.solve_ivp`, adaptive, error-controlled | fixed step of `sim_dt` (or the block's own `Ts`) |
 | Block coverage | the `@kernel` registry only (`src/diablos/core/engine/compiler_kernels/`) | every block |
-| Discrete rates | `ZeroOrderHold`, `DiscreteTranFn`, `DiscreteStateSpace` (hybrid backend, section 6.1); any other rated block sends the diagram here | honoured per block |
+| Discrete rates | supported sampled blocks update at each clock tick (section 3) | per block on the fixed grid |
 | Zero-crossing events | yes (`src/diablos/core/engine/zero_crossing.py`) | no |
-| Determinism | byte-deterministic for a given diagram + settings | depends on `sim_dt`; convergent as `sim_dt → 0` |
-| Stochastic blocks | never (they are excluded from the allowlist) | yes, and only here are `seed` params honoured |
+| Stochastic blocks | requires a positive resolved period | also supports per-step draws |
+| Reproducibility | set nonzero seeds or use a Monte Carlo master seed | same rule, keep the fixed step unchanged |
 
 The compiled path is the numerically authoritative one — it is what
 `tests/regression/test_analytic_solutions.py` checks against closed-form
@@ -94,9 +94,9 @@ interpreter uses `b_type == 3` to mean "sink, do not propagate", and
 | `0` | **inherited** — takes the fastest discrete rate among its inputs |
 | `> 0` | **discrete** — executes every `Ts` seconds and holds its output between |
 
-Blocks that ship a `sampling_time` parameter: `derivative`,
+Blocks with a `sampling_time` or `sample_time` parameter: `derivative`,
 `discrete_statespace`, `discrete_transfer_function`, `first_order_hold`,
-`integrator`, `network_channel`, `packet_loss`, `pid`, `random_source`,
+`integrator`, `network_channel`, `noise`, `packet_loss`, `pid`, `random_source`,
 `rate_transition`, `statespace`, `statespace_base`, `transfer_function`,
 `zero_order_hold` (see `blocks/`). A block declaring
 `requires_sample_time = True` (`DiscreteTransferFunction`,
@@ -111,9 +111,8 @@ A block whose output has a kink or a jump — `Saturation`, `Deadband`, `Switch`
 zero-crossing event functions so the switching instant is located exactly
 (section 7). In the interpreter it is just a function evaluated on the grid.
 
-**A diagram is hybrid**, then, when it mixes any of these. A hybrid diagram with
-a discrete rate always runs on the interpreter; a hybrid diagram that is purely
-continuous plus switching runs compiled, with events.
+A hybrid diagram can combine supported discrete clocks and switching events.
+Section 6.2 lists the cases that require the interpreter.
 
 ---
 
@@ -157,6 +156,17 @@ During the run (`src/diablos/core/lib.py::_interpreter_step`):
   from `execute()`; for those the value held is the pre-update output captured
   by the `output_only` pass, or the staircase would lead the true sampled
   response by a whole period.
+
+**Clocked random signals.** For `Noise`, `RandomSource`, `PacketLoss` and
+`NetworkChannel`, a positive resolved period schedules the first update at
+zero and subsequent updates at multiples of that period. A channel can inherit
+a clock from its input. The hybrid solver reads held values during integration
+and replay. Solver stages and rejected steps consume no random numbers.
+A channel checks its delivery queue at its own ticks, so a packet due between
+ticks first appears at the next tick. A zero seed selects fresh randomness
+for each run. For repeatable runs, use a nonzero seed or a seeded ensemble.
+The noise is a sequence of held samples with the specified standard deviation,
+not a continuous-time Wiener process.
 
 **Sampled blocks on the compiled path (hybrid backend).** `ZeroOrderHold`,
 `DiscreteTranFn` and `DiscreteStateSpace` compile when their rate is resolved
@@ -429,11 +439,11 @@ Deliberate exclusions, each with a reason in the code:
 
 | Block | Why it is not compiled |
 | --- | --- |
-| `Noise`, `PacketLoss`, `NetworkChannel`, `RandomSource` | `np.random` inside an ODE right-hand side is re-sampled on every solver stage and every rejected step, which destroys both the error estimate and reproducibility. Only the interpreter honours their `seed` params. |
+| `Noise`, `PacketLoss`, `NetworkChannel`, `RandomSource` without a resolved clock | Only the interpreter defines an update per solver step. Set a positive `sample_time` for hybrid simulation. |
 | `Impulse`, and `Step` with `type == "impulse"` | modelled as a `dt * 1e-3`-wide rectangle, which an adaptive step can jump clean over — the response would silently vanish. |
 | `StateVariable` | performs a discrete update inside the RHS, keyed on a monotonic-time assumption `solve_ivp` violates (repeated, rejected and out-of-order probe times). |
 | `Hysteresis` **with detection off** | its latch is path-dependent, so it can only be part of an RHS if the mode is frozen inside each segment and flipped at a located instant. |
-| `FirstOrderHold`, `RateTransition`, and any rated block outside `ZeroOrderHold` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` | no held output to compile; section 3. |
+| `FirstOrderHold`, `RateTransition`, and any rated block outside `ZeroOrderHold` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` and the four clocked stochastic blocks | no held output to compile; section 3. |
 | `TransportDelay` with `delay_time <= 0`, or under `Euler` / `RK4` | a zero delay would read its own unrecorded input; the fixed-step settings keep the interpreter, whose buffer is already a fixed-step scheme. |
 | `VariableTransportDelay` | its delay is a signal, so the breakpoints below cannot be known in advance. |
 | anything with no `@kernel` builder | including user blocks. |

@@ -4,6 +4,15 @@ All notable changes to DiaBloS will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- A discrete controller after a zero-order hold now responds on the correct sample in feedback loops. This fixes an unintended extra period of delay in v1.1.0.
+- The interpreter holds a clocked source's initial output until the first scheduled update. This prevents early or missed draws when the simulation step is shorter than the sample period.
+
+### Simulation and analysis
+- The hybrid solver advances continuous dynamics between scheduled updates, including digital controllers, sampled stochastic blocks and positive constant transport delays.
+- Set a positive `sample_time` on Noise or RandomSource to draw once per tick. PacketLoss and NetworkChannel can also inherit an input clock. The Monte Carlo gallery example samples its sensor and link at 20 Hz.
+- Scripts can install the NumPy/SciPy engine separately from the optional GUI and run diagrams through `diablos.api`.
+
 ### Added
 - **User blocks can run on the fast solver.** A user block whose module registers an algebraic `@kernel` under its canonical name is now compiled instead of sending the whole diagram to the interpreter. A user module can no longer replace a built-in kernel or event builder by registering under its name.
 

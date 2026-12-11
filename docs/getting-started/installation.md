@@ -1,10 +1,24 @@
 # Installation
 
-There are two ways to get DiaBloS Modern: download a prebuilt app, or run it
-from a source checkout. Start with the prebuilt app unless you intend to modify
-the code.
+For current simulation features, install from GitHub with Python 3.10 or
+newer and Git. Choose one of the commands below in a virtual environment.
 
-## Prebuilt apps (recommended)
+```bash
+# Desktop editor, analysis tools and Python API
+python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git"
+
+# Engine and Python API only
+python -m pip install "git+https://github.com/Sapetor/diablos-modern.git"
+```
+
+Launch the installed editor with `diablos` or see the
+[Python API](../user-guide/python-api.md) for headless use.
+
+!!! warning "Sampled feedback in v1.1.0"
+    A controller following a zero-order hold can act one sample late in this
+    release. Use the source installation above for the corrected timing.
+
+## Prebuilt apps
 
 Every tagged release publishes three artifacts on the
 [GitHub Releases page](https://github.com/Sapetor/diablos-modern/releases),
@@ -42,8 +56,8 @@ one yourself from source — see [Building & Packaging](../building.md).
 
 ## From source
 
-DiaBloS needs **Python 3.9 or newer** and a GUI-capable environment. CI tests
-3.9 and 3.12; 3.9 is the baseline, so the code avoids 3.10+-only syntax.
+The commands below install the GUI from an editable checkout. The test
+matrix covers Python 3.10 and 3.12.
 
 === "venv"
 
@@ -53,7 +67,7 @@ DiaBloS needs **Python 3.9 or newer** and a GUI-capable environment. CI tests
 
     python -m venv .venv
     source .venv/bin/activate        # Windows: .venv\Scripts\activate
-    pip install -r requirements.txt
+    python -m pip install -e ".[gui]"
 
     python diablos_modern.py
     ```
@@ -66,7 +80,7 @@ DiaBloS needs **Python 3.9 or newer** and a GUI-capable environment. CI tests
 
     conda create -n diablos python=3.12
     conda activate diablos
-    pip install -r requirements.txt
+    python -m pip install -e ".[gui]"
 
     python diablos_modern.py
     ```
@@ -75,27 +89,8 @@ DiaBloS needs **Python 3.9 or newer** and a GUI-capable environment. CI tests
     from conda channels — the Qt build on some channels is too old (or is a
     PyQt5 build) and will not start the app.
 
-Runtime dependencies (`requirements.txt`):
-
-```
-numpy>=1.20.0,<3.0
-matplotlib>=3.5.0
-tqdm>=4.60.0
-pyqtgraph>=0.13.0
-PyQt6>=6.7,<6.11; python_version < "3.10"
-PyQt6>=6.7; python_version >= "3.10"
-scipy>=1.6.0,<2.0
-Pillow>=8.0.0          # GIF animation export
-```
-
-!!! note "Why PyQt6 is pinned differently on Python 3.9"
-    The GUI runs on **PyQt6**. PyQt6 6.11 dropped Python 3.9 (its wheels are
-    `cp310-abi3`), but 3.9 is still the supported baseline here, so a 3.9
-    install resolves to the last 3.9-compatible series (6.10.x / 6.9.x) while
-    3.10+ gets the current release. Nothing in the code depends on the newer
-    series; the split exists only so `pip install -r requirements.txt` keeps
-    working on 3.9. It collapses to a plain `PyQt6>=6.7` once the baseline
-    moves to 3.10.
+The engine depends on NumPy and SciPy. The GUI adds PyQt6, pyqtgraph,
+Matplotlib, tqdm and Pillow. See `pyproject.toml` for version constraints.
 
 Optional external tool: **ffmpeg** for MP4 animation export from the field
 scopes (`brew install ffmpeg`, `apt install ffmpeg`). GIF export needs only
@@ -132,7 +127,7 @@ import time, so the suite is headless however you launch it. See the
 
 ## Headless and CLI use
 
-DiaBloS has two subcommands that never build a GUI, so they work over SSH, in a
+DiaBloS has three subcommands that never build a GUI, so they work over SSH, in a
 container and in CI:
 
 ```bash
@@ -146,10 +141,10 @@ python diablos_modern.py run model.diablos --no-zero-crossing
 
 # Export the diagram as a standalone numpy + scipy script
 python diablos_modern.py export-python model.diablos -o model.py
-```
 
-Both accept `-q` / `--quiet` to suppress the summary line. Only `run` and
-`export-python` are headless — every other invocation starts the GUI.
+# Compare blocks, parameters and connections
+python diablos_modern.py diff before.diablos after.diablos
+```
 
 Opening the GUI on a file:
 

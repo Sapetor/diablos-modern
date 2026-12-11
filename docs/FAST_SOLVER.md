@@ -21,7 +21,8 @@ This approach typically yields **10x-100x speedups** compared to the standard In
 4.  **Replay**: The solver's output ($\mathbf{y}$ over time) is "replayed" through the topological graph to reconstruct intermediate signals for `Scope` blocks.
 
 ## Supported Blocks
-The following blocks are fully supported in Fast Solver mode. If a diagram contains *only* these blocks, and none of them is gated to a discrete rate (`sampling_time > 0`), it will automatically run in Fast Mode.
+The compiler supports these block families under the conditions described below.
+When a block needs the interpreter, the simulation reports the reason.
 
 ### Linear Dynamics
 *   **Integrator**: Core state element. Its per-block `method` is an interpreter-only setting: the compiled path integrates the assembled system with the solver method from Simulation settings, and logs a warning when it discards a non-default per-block method.
@@ -56,7 +57,8 @@ The following blocks are fully supported in Fast Solver mode. If a diagram conta
 *   **WaveGenerator**: Multi-waveform source (Sine, Square, Triangle, Sawtooth).
 *   **Constant**: Static value.
 *   **Exponential**: Exponential source ($a \times e^{bx}$).
-*   **Noise**: Gaussian random noise ($\mu + \sigma \cdot \text{randn}()$).
+*   **Noise** and **RandomSource** draw at a positive `sample_time` and
+    hold each value between ticks. Unclocked sources use the interpreter.
 *   **From**: Tag receiver (compile-time resolution).
 
 ### Signal Routing
@@ -207,6 +209,10 @@ and the next segment restarts at the same time and state. Between instants
 their outputs are held. The samples match the interpreter's; the continuous
 plant in between gets the adaptive solver's accuracy instead of the
 interpreter's fixed step. Details: [SOLVER_SEMANTICS.md, section 3](SOLVER_SEMANTICS.md#3-sample-times-and-multirate).
+
+The same scheduler supports `Noise`, `RandomSource`, `PacketLoss` and
+`NetworkChannel` with a positive resolved period. See the
+[Monte Carlo example](user-guide/analysis.md#reproducibility-from-one-number).
 
 ## Transport Delays
 

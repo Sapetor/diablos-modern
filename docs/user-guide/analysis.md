@@ -30,6 +30,10 @@ ODE right-hand side and takes finite differences of that. Nonlinear blocks —
 saturations, deadbands, lookup tables, `Function` expressions — are therefore
 included, linearized about the operating point rather than ignored.
 
+Linearization and trim require a continuous-time model. A diagram with a
+sampled controller can run on the hybrid solver, but taking an ODE Jacobian
+while holding the controller output fixed would omit the sampled feedback.
+
 The setup dialog (**Linearize & Analyze**) asks for:
 
 - **Inputs (sources)** — which source blocks count as inputs `u`
@@ -138,8 +142,12 @@ Every block that exposes a `seed` parameter — `Noise`, `RandomSource`,
   run.
 - Each block and each run still gets a statistically independent stream.
 
-So an experiment is fully specified by one integer, which is what makes an
-ensemble citable in a paper.
+To reproduce the experiment, save the diagram, software version, solver
+settings, run count and master seed. In `monte_carlo_robustness.diablos`,
+the sensor and the packet-loss channel both update at 20 Hz. The controller
+receives a fresh measurement on a successful transmission and the last
+successful measurement on a drop. Changing the hybrid solver's output grid
+leaves the random draw schedule unchanged.
 
 ### Reading the results
 

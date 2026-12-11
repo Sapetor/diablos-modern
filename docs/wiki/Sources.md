@@ -59,6 +59,8 @@ Simulate sensor noise or process disturbances.
 |------|------|---------|-------------|
 | `mu` | float | `0.0` | The mean of the noise. |
 | `sigma` | float | `1.0` | The standard deviation of the noise. |
+| `sample_time` | float | `0.0` | Seconds per held draw. Zero draws at each interpreter step. |
+| `seed` | int | `0` | A nonzero integer repeats the same sequence. Zero draws a new sequence each run. |
 
 **Ports**: 0 In, 1 Out
 

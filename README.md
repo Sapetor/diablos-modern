@@ -14,6 +14,13 @@ standalone numpy + scipy script.
 
 ![DiaBloS Modern](screenshot.png)
 
+## Which version to use
+
+For sampled feedback, install from `main` using the pip commands below.
+In v1.1.0, a digital controller after a zero-order hold can respond one
+sample period late. The [regression test](tests/regression/test_sampled_loop_delay.py)
+checks the corrected timing against exact discrete propagation.
+
 ## Features
 
 - **Visual editor** — drag-and-drop palette, drag-to-connect wiring, bezier or
@@ -30,7 +37,7 @@ standalone numpy + scipy script.
   solving; root locus, Nyquist and LQR design.
 - **Experiments** — seeded Monte Carlo ensembles with percentile bands and
   1-D/2-D parameter sweeps, both reproducible from a single master seed.
-- **96 blocks** — sources, sinks, math, logic, routing, discrete and multi-rate
+- **Block library** — sources, sinks, math, logic, routing, discrete and multi-rate
   blocks, a full control family, 1D/2D PDEs (heat, wave, advection,
   diffusion-reaction) with field visualization, and optimization primitives.
 - **Masks and user libraries** — mask a subsystem, save it to your library, and
@@ -39,7 +46,7 @@ standalone numpy + scipy script.
   reproduces the compiled solver.
 - **Bilingual** — English and Spanish, switchable live from View ▸ Language;
   adding a language is one JSON file.
-- **Tested** — 2,700+ tests on a Python 3.10 + 3.12 CI matrix, with `ruff` lint
+- **Tested** — 6,000+ tests on a Python 3.10 + 3.12 CI matrix, with `ruff` lint
   and format gates.
 
 ## Install
@@ -148,10 +155,28 @@ does what DiaBloS does not do at all. Xcos is older and broader than any of the
 Python ones. DiaBloS optimizes for the desktop teaching loop: draw a loop, run
 it, linearize it, sweep it — without leaving the window or writing code.
 
-Known limits: it is an application first (the Python API in `src/diablos/core/api.py`
-runs from a source checkout, not a pip-installed package); the compiled fast path does not cover every block (the rest fall back to a slower
-fixed-step interpreter); there is no embedded code generation; and the release
-binaries are unsigned.
+The [Python API](docs/user-guide/python-api.md) runs with NumPy and SciPy.
+The compiled solver falls back to the interpreter for unsupported blocks.
+Linearization requires a continuous-time model. Standalone Python export
+supports a [subset of blocks](docs/user-guide/running-simulations.md).
+The desktop builds are unsigned.
+
+## Try a networked control experiment
+
+Open [the lossy PI loop](examples/monte_carlo_robustness.diablos) in the editor
+or run the same diagram from a checkout with the engine installed.
+
+```python
+from diablos.api import load
+
+sim = load("examples/monte_carlo_robustness.diablos")
+result = sim.monte_carlo(10, seed=42, t=5)
+measurement = result["signals"]["measuredoutput"]
+print(measurement["mean"][-1], measurement["std"][-1])
+```
+
+The sensor and link update every 50 ms. Change the packet loss probability
+and repeat with the same master seed to compare the two settings.
 
 ## Development
 

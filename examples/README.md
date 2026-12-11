@@ -453,7 +453,7 @@ with a time slider on the field view.
 
 ### [`monte_carlo_robustness.diablos`](monte_carlo_robustness.diablos)
 
-A PI loop whose measurement path passes through a `Noise` block (σ = 0.02) and a
+A PI loop whose measurement path passes through a `Noise` block (σ = 0.02, sampled at 20 Hz) and a
 `PacketLoss` block (20 % Bernoulli loss, sampled at 20 Hz, hold-last-value on
 drop). Both expose a `seed`, which is what makes this diagram an *experiment*
 rather than a single run: **Tools → Monte Carlo** derives a per-block sub-seed
