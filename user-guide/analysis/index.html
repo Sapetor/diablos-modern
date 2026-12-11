@@ -2281,6 +2281,9 @@ diagram you are looking at.</p>
 ODE right-hand side and takes finite differences of that. Nonlinear blocks —
 saturations, deadbands, lookup tables, <code>Function</code> expressions — are therefore
 included, linearized about the operating point rather than ignored.</p>
+<p>Linearization and trim require a continuous-time model. A diagram with a
+sampled controller can run on the hybrid solver, but taking an ODE Jacobian
+while holding the controller output fixed would omit the sampled feedback.</p>
 <p>The setup dialog (<strong>Linearize &amp; Analyze</strong>) asks for:</p>
 <ul>
 <li><strong>Inputs (sources)</strong> — which source blocks count as inputs <code>u</code></li>
@@ -2417,8 +2420,12 @@ The setup dialog (<strong>Monte-Carlo Ensemble</strong>) takes:</p>
   run.</li>
 <li>Each block and each run still gets a statistically independent stream.</li>
 </ul>
-<p>So an experiment is fully specified by one integer, which is what makes an
-ensemble citable in a paper.</p>
+<p>To reproduce the experiment, save the diagram, software version, solver
+settings, run count and master seed. In <code>monte_carlo_robustness.diablos</code>,
+the sensor and the packet-loss channel both update at 20 Hz. The controller
+receives a fresh measurement on a successful transmission and the last
+successful measurement on a drop. Changing the hybrid solver's output grid
+leaves the random draw schedule unchanged.</p>
 <h3 id="reading-the-results">Reading the results<a class="headerlink" href="#reading-the-results" title="Permanent link">&para;</a></h3>
 <p>The <strong>Monte Carlo Ensemble</strong> window reports <code>n_ok / n_runs successful runs</code>, and
 offers two views per signal:</p>

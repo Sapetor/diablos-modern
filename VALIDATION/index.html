@@ -2133,10 +2133,9 @@ through both wherever both apply:</p>
   is exact — the interpreter's <code>TranFn</code> and <code>StateSpace</code> use an exact
   zero-order-hold — is held to machine precision instead.</li>
 </ul>
-<p>Some cases are single-path by nature: a <code>TransportDelay</code> forces the
-interpreter, since the compiled right-hand side has no notion of a signal's
-history (sampled blocks such as <code>DiscreteTranFn</code> and <code>ZeroOrderHold</code> compile
-since 2026-10-10, on the hybrid backend); the stiff case is compiled-only, because a fixed-step explicit method
+<p>Positive constant transport delays support adaptive integration by the method
+of steps. The fixed-step delay tests exercise the interpreter. In contrast,
+the stiff case is compiled-only, because a fixed-step explicit method
 at <code>mu = 1000</code> is step-limited by stability rather than by accuracy and would be
 a different experiment.</p>
 <h2 id="methodology">Methodology<a class="headerlink" href="#methodology" title="Permanent link">&para;</a></h2>

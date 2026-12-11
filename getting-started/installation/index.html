@@ -540,10 +540,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#prebuilt-apps-recommended" class="md-nav__link">
+  <a href="#prebuilt-apps" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Prebuilt apps (recommended)
+        Prebuilt apps
       
     </span>
   </a>
@@ -2032,10 +2032,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#prebuilt-apps-recommended" class="md-nav__link">
+  <a href="#prebuilt-apps" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Prebuilt apps (recommended)
+        Prebuilt apps
       
     </span>
   </a>
@@ -2151,10 +2151,22 @@
 
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
-<p>There are two ways to get DiaBloS Modern: download a prebuilt app, or run it
-from a source checkout. Start with the prebuilt app unless you intend to modify
-the code.</p>
-<h2 id="prebuilt-apps-recommended">Prebuilt apps (recommended)<a class="headerlink" href="#prebuilt-apps-recommended" title="Permanent link">&para;</a></h2>
+<p>For current simulation features, install from GitHub with Python 3.10 or
+newer and Git. Choose one of the commands below in a virtual environment.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Desktop editor, analysis tools and Python API</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git"</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Engine and Python API only</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"git+https://github.com/Sapetor/diablos-modern.git"</span>
+</code></pre></div>
+<p>Launch the installed editor with <code>diablos</code> or see the
+<a href="../../user-guide/python-api/">Python API</a> for headless use.</p>
+<div class="admonition warning">
+<p class="admonition-title">Sampled feedback in v1.1.0</p>
+<p>A controller following a zero-order hold can act one sample late in this
+release. Use the source installation above for the corrected timing.</p>
+</div>
+<h2 id="prebuilt-apps">Prebuilt apps<a class="headerlink" href="#prebuilt-apps" title="Permanent link">&para;</a></h2>
 <p>Every tagged release publishes three artifacts on the
 <a href="https://github.com/Sapetor/diablos-modern/releases">GitHub Releases page</a>,
 built by <code>.github/workflows/release.yml</code> from a green CI run:</p>
@@ -2192,7 +2204,7 @@ bundled.</p>
 so both desktop platforms will object the first time.</p>
 <p><strong>macOS</strong> — after dragging the app to Applications, clear the quarantine
 flag once:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>xattr<span class="w"> </span>-rd<span class="w"> </span>com.apple.quarantine<span class="w"> </span>/Applications/DiaBloS-arm64.app
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>xattr<span class="w"> </span>-rd<span class="w"> </span>com.apple.quarantine<span class="w"> </span>/Applications/DiaBloS-arm64.app
 </code></pre></div>
 <p><strong>Windows</strong> — SmartScreen shows "Windows protected your PC". Choose
 <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
@@ -2203,30 +2215,30 @@ viewer will fail.</p>
 <p>There is no Intel-macOS or ARM-Linux artifact in the automated release. Build
 one yourself from source — see <a href="../../building/">Building &amp; Packaging</a>.</p>
 <h2 id="from-source">From source<a class="headerlink" href="#from-source" title="Permanent link">&para;</a></h2>
-<p>DiaBloS needs <strong>Python 3.9 or newer</strong> and a GUI-capable environment. CI tests
-3.9 and 3.12; 3.9 is the baseline, so the code avoids 3.10+-only syntax.</p>
+<p>The commands below install the GUI from an editable checkout. The test
+matrix covers Python 3.10 and 3.12.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">venv</label><label for="__tabbed_1_2">conda</label></div>
 <div class="tabbed-content">
-<div class="tabbed-block">
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Sapetor/diablos-modern.git
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">cd</span><span class="w"> </span>diablos-modern
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>python<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate<span class="w">        </span><span class="c1"># Windows: .venv\Scripts\activate</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements.txt
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>python<span class="w"> </span>diablos_modern.py
-</code></pre></div>
-</div>
 <div class="tabbed-block">
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Sapetor/diablos-modern.git
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">cd</span><span class="w"> </span>diablos-modern
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>conda<span class="w"> </span>create<span class="w"> </span>-n<span class="w"> </span>diablos<span class="w"> </span><span class="nv">python</span><span class="o">=</span><span class="m">3</span>.12
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>diablos
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements.txt
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>python<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate<span class="w">        </span><span class="c1"># Windows: .venv\Scripts\activate</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gui]"</span>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>python<span class="w"> </span>diablos_modern.py
+</code></pre></div>
+</div>
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Sapetor/diablos-modern.git
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">cd</span><span class="w"> </span>diablos-modern
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>conda<span class="w"> </span>create<span class="w"> </span>-n<span class="w"> </span>diablos<span class="w"> </span><span class="nv">python</span><span class="o">=</span><span class="m">3</span>.12
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>diablos
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gui]"</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>python<span class="w"> </span>diablos_modern.py
 </code></pre></div>
 <p>Install the requirements with <code>pip</code> inside the conda environment rather than
 from conda channels — the Qt build on some channels is too old (or is a
@@ -2234,26 +2246,8 @@ PyQt5 build) and will not start the app.</p>
 </div>
 </div>
 </div>
-<p>Runtime dependencies (<code>requirements.txt</code>):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>numpy&gt;=1.20.0,&lt;3.0
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>matplotlib&gt;=3.5.0
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>tqdm&gt;=4.60.0
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>pyqtgraph&gt;=0.13.0
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>PyQt6&gt;=6.7,&lt;6.11; python_version &lt; "3.10"
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>PyQt6&gt;=6.7; python_version &gt;= "3.10"
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>scipy&gt;=1.6.0,&lt;2.0
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>Pillow&gt;=8.0.0          # GIF animation export
-</code></pre></div>
-<div class="admonition note">
-<p class="admonition-title">Why PyQt6 is pinned differently on Python 3.9</p>
-<p>The GUI runs on <strong>PyQt6</strong>. PyQt6 6.11 dropped Python 3.9 (its wheels are
-<code>cp310-abi3</code>), but 3.9 is still the supported baseline here, so a 3.9
-install resolves to the last 3.9-compatible series (6.10.x / 6.9.x) while
-3.10+ gets the current release. Nothing in the code depends on the newer
-series; the split exists only so <code>pip install -r requirements.txt</code> keeps
-working on 3.9. It collapses to a plain <code>PyQt6&gt;=6.7</code> once the baseline
-moves to 3.10.</p>
-</div>
+<p>The engine depends on NumPy and SciPy. The GUI adds PyQt6, pyqtgraph,
+Matplotlib, tqdm and Pillow. See <code>pyproject.toml</code> for version constraints.</p>
 <p>Optional external tool: <strong>ffmpeg</strong> for MP4 animation export from the field
 scopes (<code>brew install ffmpeg</code>, <code>apt install ffmpeg</code>). GIF export needs only
 Pillow, which is already a requirement.</p>
@@ -2279,7 +2273,7 @@ plugin xcb"</em>. This is the same list the CI jobs install:</p>
 import time, so the suite is headless however you launch it. See the
 <a href="../../DEVELOPER_GUIDE/">Developer Guide</a>.</p>
 <h2 id="headless-and-cli-use">Headless and CLI use<a class="headerlink" href="#headless-and-cli-use" title="Permanent link">&para;</a></h2>
-<p>DiaBloS has two subcommands that never build a GUI, so they work over SSH, in a
+<p>DiaBloS has three subcommands that never build a GUI, so they work over SSH, in a
 container and in CI:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Simulate a diagram and write every Scope trace to CSV (or .npz)</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>python<span class="w"> </span>diablos_modern.py<span class="w"> </span>run<span class="w"> </span>model.diablos<span class="w"> </span>-o<span class="w"> </span>out.csv
@@ -2291,9 +2285,10 @@ container and in CI:</p>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
 <a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="c1"># Export the diagram as a standalone numpy + scipy script</span>
 <a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>python<span class="w"> </span>diablos_modern.py<span class="w"> </span>export-python<span class="w"> </span>model.diablos<span class="w"> </span>-o<span class="w"> </span>model.py
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="c1"># Compare blocks, parameters and connections</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>python<span class="w"> </span>diablos_modern.py<span class="w"> </span>diff<span class="w"> </span>before.diablos<span class="w"> </span>after.diablos
 </code></pre></div>
-<p>Both accept <code>-q</code> / <code>--quiet</code> to suppress the summary line. Only <code>run</code> and
-<code>export-python</code> are headless — every other invocation starts the GUI.</p>
 <p>Opening the GUI on a file:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>python<span class="w"> </span>diablos_modern.py<span class="w"> </span>path/to/model.diablos
 </code></pre></div>

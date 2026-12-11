@@ -2562,7 +2562,8 @@ a <code>.diablos</code> file stores — see <a href="../SOLVER_SEMANTICS/">SOLVE
 <li><strong>Replay</strong>: The solver's output ($\mathbf{y}$ over time) is "replayed" through the topological graph to reconstruct intermediate signals for <code>Scope</code> blocks.</li>
 </ol>
 <h2 id="supported-blocks">Supported Blocks<a class="headerlink" href="#supported-blocks" title="Permanent link">&para;</a></h2>
-<p>The following blocks are fully supported in Fast Solver mode. If a diagram contains <em>only</em> these blocks, and none of them is gated to a discrete rate (<code>sampling_time &gt; 0</code>), it will automatically run in Fast Mode.</p>
+<p>The compiler supports these block families under the conditions described below.
+When a block needs the interpreter, the simulation reports the reason.</p>
 <h3 id="linear-dynamics">Linear Dynamics<a class="headerlink" href="#linear-dynamics" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Integrator</strong>: Core state element. Its per-block <code>method</code> is an interpreter-only setting: the compiled path integrates the assembled system with the solver method from Simulation settings, and logs a warning when it discards a non-default per-block method.</li>
@@ -2600,7 +2601,8 @@ a <code>.diablos</code> file stores — see <a href="../SOLVER_SEMANTICS/">SOLVE
 <li><strong>WaveGenerator</strong>: Multi-waveform source (Sine, Square, Triangle, Sawtooth).</li>
 <li><strong>Constant</strong>: Static value.</li>
 <li><strong>Exponential</strong>: Exponential source ($a \times e^{bx}$).</li>
-<li><strong>Noise</strong>: Gaussian random noise ($\mu + \sigma \cdot \text{randn}()$).</li>
+<li><strong>Noise</strong> and <strong>RandomSource</strong> draw at a positive <code>sample_time</code> and
+    hold each value between ticks. Unclocked sources use the interpreter.</li>
 <li><strong>From</strong>: Tag receiver (compile-time resolution).</li>
 </ul>
 <h3 id="signal-routing">Signal Routing<a class="headerlink" href="#signal-routing" title="Permanent link">&para;</a></h3>
@@ -2769,6 +2771,9 @@ and the next segment restarts at the same time and state. Between instants
 their outputs are held. The samples match the interpreter's; the continuous
 plant in between gets the adaptive solver's accuracy instead of the
 interpreter's fixed step. Details: <a href="../SOLVER_SEMANTICS/#3-sample-times-and-multirate">SOLVER_SEMANTICS.md, section 3</a>.</p>
+<p>The same scheduler supports <code>Noise</code>, <code>RandomSource</code>, <code>PacketLoss</code> and
+<code>NetworkChannel</code> with a positive resolved period. See the
+<a href="../user-guide/analysis/#reproducibility-from-one-number">Monte Carlo example</a>.</p>
 <h2 id="transport-delays">Transport Delays<a class="headerlink" href="#transport-delays" title="Permanent link">&para;</a></h2>
 <p><code>TransportDelay</code> makes the diagram a delay differential equation. The solver
 stops at every <code>k * tau</code>, so inside each segment the delayed input comes from

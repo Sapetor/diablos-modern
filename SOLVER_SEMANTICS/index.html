@@ -2616,8 +2616,8 @@ performance); <a href="../ARCHITECTURE/"><code>ARCHITECTURE.md</code></a> has th
 </tr>
 <tr>
 <td>Discrete rates</td>
-<td><code>ZeroOrderHold</code>, <code>DiscreteTranFn</code>, <code>DiscreteStateSpace</code> (hybrid backend, section 6.1); any other rated block sends the diagram here</td>
-<td>honoured per block</td>
+<td>supported sampled blocks update at each clock tick (section 3)</td>
+<td>per block on the fixed grid</td>
 </tr>
 <tr>
 <td>Zero-crossing events</td>
@@ -2625,14 +2625,14 @@ performance); <a href="../ARCHITECTURE/"><code>ARCHITECTURE.md</code></a> has th
 <td>no</td>
 </tr>
 <tr>
-<td>Determinism</td>
-<td>byte-deterministic for a given diagram + settings</td>
-<td>depends on <code>sim_dt</code>; convergent as <code>sim_dt → 0</code></td>
+<td>Stochastic blocks</td>
+<td>requires a positive resolved period</td>
+<td>also supports per-step draws</td>
 </tr>
 <tr>
-<td>Stochastic blocks</td>
-<td>never (they are excluded from the allowlist)</td>
-<td>yes, and only here are <code>seed</code> params honoured</td>
+<td>Reproducibility</td>
+<td>set nonzero seeds or use a Monte Carlo master seed</td>
+<td>same rule, keep the fixed step unchanged</td>
 </tr>
 </tbody>
 </table>
@@ -2703,9 +2703,9 @@ reliable taxonomy on its own — <code>src/diablos/core/diagram_builder.py</code
 </tr>
 </tbody>
 </table>
-<p>Blocks that ship a <code>sampling_time</code> parameter: <code>derivative</code>,
+<p>Blocks with a <code>sampling_time</code> or <code>sample_time</code> parameter: <code>derivative</code>,
 <code>discrete_statespace</code>, <code>discrete_transfer_function</code>, <code>first_order_hold</code>,
-<code>integrator</code>, <code>network_channel</code>, <code>packet_loss</code>, <code>pid</code>, <code>random_source</code>,
+<code>integrator</code>, <code>network_channel</code>, <code>noise</code>, <code>packet_loss</code>, <code>pid</code>, <code>random_source</code>,
 <code>rate_transition</code>, <code>statespace</code>, <code>statespace_base</code>, <code>transfer_function</code>,
 <code>zero_order_hold</code> (see <code>blocks/</code>). A block declaring
 <code>requires_sample_time = True</code> (<code>DiscreteTransferFunction</code>,
@@ -2717,9 +2717,8 @@ meaningless without a rate.</p>
 <code>WaveGenerator</code>, <code>PRBS</code> — is <em>hybrid</em> in the compiled path: it contributes
 zero-crossing event functions so the switching instant is located exactly
 (section 7). In the interpreter it is just a function evaluated on the grid.</p>
-<p><strong>A diagram is hybrid</strong>, then, when it mixes any of these. A hybrid diagram with
-a discrete rate always runs on the interpreter; a hybrid diagram that is purely
-continuous plus switching runs compiled, with events.</p>
+<p>A hybrid diagram can combine supported discrete clocks and switching events.
+Section 6.2 lists the cases that require the interpreter.</p>
 <hr />
 <h2 id="3-sample-times-and-multirate">3. Sample times and multirate<a class="headerlink" href="#3-sample-times-and-multirate" title="Permanent link">&para;</a></h2>
 <p>Rates are resolved once per run, in <code>SimulationEngine.propagate_sample_times()</code>
@@ -2761,6 +2760,16 @@ before any block executes:</p>
   by the <code>output_only</code> pass, or the staircase would lead the true sampled
   response by a whole period.</li>
 </ul>
+<p><strong>Clocked random signals.</strong> For <code>Noise</code>, <code>RandomSource</code>, <code>PacketLoss</code> and
+<code>NetworkChannel</code>, a positive resolved period schedules the first update at
+zero and subsequent updates at multiples of that period. A channel can inherit
+a clock from its input. The hybrid solver reads held values during integration
+and replay. Solver stages and rejected steps consume no random numbers.
+A channel checks its delivery queue at its own ticks, so a packet due between
+ticks first appears at the next tick. A zero seed selects fresh randomness
+for each run. For repeatable runs, use a nonzero seed or a seeded ensemble.
+The noise is a sequence of held samples with the specified standard deviation,
+not a continuous-time Wiener process.</p>
 <p><strong>Sampled blocks on the compiled path (hybrid backend).</strong> <code>ZeroOrderHold</code>,
 <code>DiscreteTranFn</code> and <code>DiscreteStateSpace</code> compile when their rate is resolved
 (declared, or inherited by <code>propagate_sample_times</code>), and so do <code>TranFn</code>,
@@ -3041,8 +3050,8 @@ supported blocks by family.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>Noise</code>, <code>PacketLoss</code>, <code>NetworkChannel</code>, <code>RandomSource</code></td>
-<td><code>np.random</code> inside an ODE right-hand side is re-sampled on every solver stage and every rejected step, which destroys both the error estimate and reproducibility. Only the interpreter honours their <code>seed</code> params.</td>
+<td><code>Noise</code>, <code>PacketLoss</code>, <code>NetworkChannel</code>, <code>RandomSource</code> without a resolved clock</td>
+<td>Only the interpreter defines an update per solver step. Set a positive <code>sample_time</code> for hybrid simulation.</td>
 </tr>
 <tr>
 <td><code>Impulse</code>, and <code>Step</code> with <code>type == "impulse"</code></td>
@@ -3057,7 +3066,7 @@ supported blocks by family.</p>
 <td>its latch is path-dependent, so it can only be part of an RHS if the mode is frozen inside each segment and flipped at a located instant.</td>
 </tr>
 <tr>
-<td><code>FirstOrderHold</code>, <code>RateTransition</code>, and any rated block outside <code>ZeroOrderHold</code> / <code>DiscreteTranFn</code> / <code>DiscreteStateSpace</code> / <code>TranFn</code> / <code>StateSpace</code> / <code>PID</code> / <code>Integrator</code> / <code>Derivative</code></td>
+<td><code>FirstOrderHold</code>, <code>RateTransition</code>, and any rated block outside <code>ZeroOrderHold</code> / <code>DiscreteTranFn</code> / <code>DiscreteStateSpace</code> / <code>TranFn</code> / <code>StateSpace</code> / <code>PID</code> / <code>Integrator</code> / <code>Derivative</code> and the four clocked stochastic blocks</td>
 <td>no held output to compile; section 3.</td>
 </tr>
 <tr>
