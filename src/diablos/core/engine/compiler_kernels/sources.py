@@ -1,6 +1,6 @@
 """Source-block kernels for the compiled path.
 
-Covers Constant, Step, Ramp, Sine, Wavegenerator, Impulse, Prbs and Noise.
+Covers Constant, Step, Ramp, Sine, Wavegenerator, Impulse and Prbs.
 Bodies are verbatim extractions of the corresponding branches that used to live
 in ``SystemCompiler._create_block_executor``; only the shared locals (``b_name``,
 ``params``) are unpacked from the BuildContext at the top.
@@ -309,23 +309,3 @@ def build_prbs(ctx):
         signals[b_name] = sequence[bit_index]
 
     return exec_prbs
-
-
-# NOTE: Noise is NOT in SystemCompiler.COMPILABLE_BLOCKS (np.random inside the
-# ODE RHS is re-sampled on every solver stage and rejected step, and this
-# kernel ignores the block's `seed`, which is what makes a Monte-Carlo ensemble
-# reproducible -- see src/diablos/core/analysis/monte_carlo.derive_seed), so no user diagram
-# reaches this kernel -- check_compilability sends the whole diagram to the
-# interpreter first. Wiring it in would additionally require forcing a
-# fixed-step method.
-@kernel("Noise")
-def build_noise(ctx):
-    b_name = ctx.b_name
-    params = ctx.params
-    mu = float(params.get("mu", 0.0))
-    sigma = float(params.get("sigma", 1.0))
-
-    def exec_noise(t, y, dy_vec, signals):
-        signals[b_name] = mu + sigma * np.random.randn()
-
-    return exec_noise

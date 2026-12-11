@@ -1,58 +1,31 @@
-"""Tests for the stochastic (Noise) solver fallback in compiled simulation."""
+"""Check stochastic compilation policy and fixed-step behavior."""
+
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
+
+from diablos.core.engine.system_compiler import SystemCompiler
 
 
-class TestStochasticSolverDetection:
-    """Verify that Noise blocks trigger fixed-step Euler instead of RK45."""
+@pytest.mark.parametrize("name", ["Noise", "RandomSource", "PacketLoss", "NetworkChannel"])
+def test_stochastic_kernels_require_a_clock(name):
+    compiler = SystemCompiler()
+    block = SimpleNamespace(block_fn=name, name="b", effective_sample_time=-1.0)
+    assert not compiler.check_compilability([block])
+    assert "positive sample_time" in compiler.last_incompatibility
+    block.effective_sample_time = 0.2
+    assert compiler.check_compilability([block])
+    assert compiler.last_has_discrete
+    assert not compiler.check_compilability([block], allow_discrete=False)
 
-    def _make_block(self, name, block_fn):
-        """Create a minimal mock block for compilability checks."""
 
-        class FakeBlock:
-            pass
-
-        b = FakeBlock()
-        b.name = name
-        b.block_fn = block_fn
-        b.external = False
-        return b
-
-    def test_noise_detected_as_stochastic(self):
-        """Noise block should be detected by stochastic check."""
-        stochastic_fns = {"Noise"}
-        blocks = [
-            self._make_block("noise0", "Noise"),
-            self._make_block("scope0", "Scope"),
-        ]
-        has_stochastic = any(
-            (b.block_fn.title() if b.block_fn else "") in stochastic_fns for b in blocks
-        )
-        assert has_stochastic
-
-    def test_prbs_not_detected_as_stochastic(self):
-        """PRBS is deterministic (LFSR) and should NOT trigger Euler."""
-        stochastic_fns = {"Noise"}
-        blocks = [
-            self._make_block("prbs0", "PRBS"),
-            self._make_block("scope0", "Scope"),
-        ]
-        has_stochastic = any(
-            (b.block_fn.title() if b.block_fn else "") in stochastic_fns for b in blocks
-        )
-        assert not has_stochastic
-
-    def test_step_not_detected_as_stochastic(self):
-        """Deterministic sources should use normal RK45."""
-        stochastic_fns = {"Noise"}
-        blocks = [
-            self._make_block("step0", "Step"),
-            self._make_block("tranfn0", "TranFn"),
-        ]
-        has_stochastic = any(
-            (b.block_fn.title() if b.block_fn else "") in stochastic_fns for b in blocks
-        )
-        assert not has_stochastic
+@pytest.mark.parametrize("name", ["PRBS", "Step"])
+def test_deterministic_sources_do_not_need_a_clock(name):
+    compiler = SystemCompiler()
+    block = SimpleNamespace(block_fn=name, name="src")
+    assert compiler.check_compilability([block])
+    assert not compiler.last_has_discrete
 
 
 class TestFixedStepEuler:
@@ -129,3 +102,13 @@ class TestFixedStepEuler:
         energy_start = y_history[0, 0] ** 2 + y_history[1, 0] ** 2
         energy_end = y_history[0, -1] ** 2 + y_history[1, -1] ** 2
         assert np.isclose(energy_start, energy_end, rtol=0.05)
+
+
+def test_user_block_named_noise_cannot_bypass_kernel_check():
+    from diablos.core.user_blocks import USER_BLOCK_FLAG
+
+    custom = type("Custom", (), {USER_BLOCK_FLAG: True})
+    block = SimpleNamespace(
+        block_fn="Noise", name="b", effective_sample_time=0.1, block_instance=custom()
+    )
+    assert not SystemCompiler().check_compilability([block])

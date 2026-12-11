@@ -31,6 +31,7 @@ from diablos.core.engine.compiled_delays import CompiledDelayError, is_delay_blo
 from diablos.core.engine.compiler_kernels.discrete import (
     DISCRETE_FNS,
     is_sampled_block,
+    prepare_sampled_run,
     sample_update,
 )
 from diablos.core.engine.solver_diagnostics import (
@@ -195,10 +196,6 @@ def resolve_solver_method(method) -> str:
 # outputs). Hysteresis *is* replayed through its kernel: its latch is driven
 # by the mode history the event solve recorded (ModeHistoryReplayer), which is
 # the only way a relay's grid samples can switch where the solve did.
-# Note that some names below belong to blocks that SystemCompiler excludes from
-# COMPILABLE_BLOCKS (Noise): the diagram then never compiles at all, so the
-# entry is inert -- it is kept so this set stays a straight mirror of the
-# kernel registry.
 _KERNEL_REPLAY_FNS = frozenset(
     {
         "Sine",
@@ -218,7 +215,6 @@ _KERNEL_REPLAY_FNS = frozenset(
         "Ramp",
         "Switch",
         "Wavegenerator",
-        "Noise",
         "Mux",
         "Logicaloperator",
         "LogicalOperator",
@@ -734,12 +730,14 @@ def run_compiled_simulation(
         if delays is not None:
             # Before seeding: a t0 evaluation reads the delays' initial value.
             delays.reset(float(t_span[0]), dt, float(t_span[1]) - float(t_span[0]))
+        sampled = list(getattr(model_func, "sampled", None) or [])
+        prepare_sampled_run(sampled)
         y0 = seed_initial_states(
             model_func,
             getattr(engine.compiler, "block_executors", {}),
             float(t_span[0]),
             y0,
-            list(getattr(model_func, "sampled", None) or []),
+            sampled,
         )
 
         logger.info(f"Solving IVP over {t_span} with {len(y0)} states...")
@@ -752,7 +750,6 @@ def run_compiled_simulation(
         class _SolverResult:
             __slots__ = ("t", "y", "success", "message", "status", "nfev", "njev", "nlu")
 
-        sampled = list(getattr(model_func, "sampled", None) or [])
         monitor.check()
         solve_start = time_module.perf_counter()
         if len(y0) == 0 and not sampled and delays is None:
@@ -771,16 +768,6 @@ def run_compiled_simulation(
         else:
             method = method_used
 
-            # NOTE: there is deliberately no stochastic-block special case
-            # here. Every stochastic source (Noise, PacketLoss,
-            # NetworkChannel, RandomSource) is excluded from
-            # SystemCompiler.COMPILABLE_BLOCKS, so a diagram containing one
-            # never reaches this path at all — check_compilability above
-            # sends it to the interpreter, which is also the only path that
-            # honours their `seed` params (Monte-Carlo reproducibility).
-            # If one is ever made compilable it must force a fixed step:
-            # an adaptive solver re-samples the RHS per stage and per
-            # rejected step, which destroys its error estimate.
             if method in FIXED_STEP_METHODS and delays is not None:
                 # SimulationEngine.check_compilability keeps these on the
                 # interpreter; reaching here is a gate bug.

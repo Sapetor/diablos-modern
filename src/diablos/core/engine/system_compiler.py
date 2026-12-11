@@ -17,7 +17,11 @@ from diablos.core.engine.compiled_delays import (
     is_delay_block,
 )
 from diablos.core.engine.compiled_loops import make_loop_executor, order_units
-from diablos.core.engine.compiler_kernels.discrete import build_sampled, is_sampled_block
+from diablos.core.engine.compiler_kernels.discrete import (
+    STOCHASTIC_FNS,
+    build_sampled,
+    is_sampled_block,
+)
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.user_blocks import is_user_block
 
@@ -506,9 +510,7 @@ class SystemCompiler:
             "PID",
             "RateLimiter",
             "WaveGenerator",
-            # 'Noise' — excluded: np.random in the ODE RHS is re-sampled on every
-            # solve_ivp stage/rejected step, breaking adaptive error control and
-            # reproducibility. Falls back to the interpreted path (src/diablos/blocks/noise.py).
+            # Clocked random blocks are handled by is_sampled_block.
             "PRBS",
             "MathFunction",
             "Selector",
@@ -591,7 +593,7 @@ class SystemCompiler:
         """True for a user block (``diablos.core.user_blocks``) that registered a kernel.
 
         COMPILABLE_BLOCKS stays the gate for built-ins, several of which have a
-        kernel but are deliberately interpreted (Impulse, Noise). A user block
+        kernel but are deliberately interpreted (Impulse, unclocked Noise). A user block
         opts in by registering ``@kernel(canonical_fn(block_name))`` in its own
         module; the compiler allocates no ODE states for it, so the kernel must
         be algebraic (see docs/BLOCK_API.md, section 7).
@@ -698,6 +700,10 @@ class SystemCompiler:
                     return self._not_compilable(block, "it has a discrete sample time")
                 self.last_has_discrete = True
                 continue
+            if fn in STOCHASTIC_FNS and not self._is_user_block(block):
+                return self._not_compilable(
+                    block, "random updates need a positive sample_time for the hybrid solver"
+                )
             if _declared_sample_time(block) > 0:
                 # A rated block with no sampled form (FirstOrderHold,
                 # RateTransition and anything else outside RATED_FNS).

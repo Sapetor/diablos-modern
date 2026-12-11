@@ -32,6 +32,7 @@ class NoiseBlock(BaseBlock):
             "\n\nParameters:"
             "\n- Mean: Average value (center)."
             "\n- Std Dev: Standard Deviation (spread)."
+            "\n- Sample Time: Hold each draw for this period (s). 0 = every solver step."
             "\n- Seed: Random seed for reproducibility (0 = random)."
             "\n\nUsage:"
             "\nSimulate sensor noise or process disturbances."
@@ -45,6 +46,11 @@ class NoiseBlock(BaseBlock):
                 "type": "float",
                 "default": 1.0,
                 "doc": "The standard deviation of the noise.",
+            },
+            "sample_time": {
+                "type": "float",
+                "default": 0.0,
+                "doc": "Sample period (s). 0 = every step (use dtime).",
             },
             "seed": {
                 "type": "int",

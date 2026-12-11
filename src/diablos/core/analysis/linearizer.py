@@ -129,11 +129,8 @@ class Linearizer:
 
         if not engine.check_compilability(current_blocks, allow_discrete=False):
             raise ValueError(
-                "Diagram is not compilable, so numerical linearization is "
-                "unavailable. Linearization runs on the fast-solver path; remove "
-                "interpreter-only blocks (e.g. Noise, or Hysteresis when "
-                "zero-crossing detection is off) or algebraic loops to enable it. "
-                f"Reason: {engine.get_compile_fallback_reason()}"
+                "Diagram is not compilable for continuous-time linearization. "
+                f"{engine.get_compile_fallback_reason()}."
             )
 
         sorted_blocks = sorted(current_blocks, key=lambda b: b.hierarchy)

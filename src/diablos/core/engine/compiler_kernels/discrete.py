@@ -29,6 +29,7 @@ import numpy as np
 
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.compiler_kernels import kernel
+from diablos.core.user_blocks import is_user_block
 
 #: Canonical fn-names of the blocks that are always sampled.
 DISCRETE_FNS = frozenset({"Zeroorderhold", "Discretetranfn", "Discretestatespace"})
@@ -38,6 +39,11 @@ DISCRETE_FNS = frozenset({"Zeroorderhold", "Discretetranfn", "Discretestatespace
 #: every solver step on their own internal schedule, and FOH ramps between
 #: samples instead of holding.
 RATED_FNS = frozenset({"TransferFcn", "StateSpace", "PID", "Pid", "Integrator", "Deriv"})
+
+
+# Random draws are permitted only at clock ticks. Keep these separate from
+# RATED_FNS, which is also consumed by the deterministic Python exporter.
+STOCHASTIC_FNS = frozenset({"Noise", "Randomsource", "Packetloss", "Networkchannel"})
 
 
 def sample_rate(block) -> float:
@@ -56,6 +62,10 @@ def is_sampled_block(block) -> bool:
     fn = canonical_fn(getattr(block, "block_fn", ""))
     if fn in DISCRETE_FNS:
         return True
+    if fn in STOCHASTIC_FNS:
+        # A custom block with the same name must still pass the user-kernel gate.
+        instance = getattr(block, "block_instance", None)
+        return not is_user_block(type(instance)) and sample_rate(block) > 0
     return fn in RATED_FNS and sample_rate(block) > 0
 
 
@@ -63,7 +73,7 @@ def _signal_key(b_name, port):
     return b_name if port == 0 else f"{b_name}_out{port}"
 
 
-@kernel(*sorted(DISCRETE_FNS))
+@kernel(*sorted(DISCRETE_FNS | STOCHASTIC_FNS))
 def build_sampled(ctx):
     b_name = ctx.b_name
     block = ctx.block
@@ -95,9 +105,24 @@ def build_sampled(ctx):
     return exec_sampled
 
 
+def prepare_sampled_run(sampled):
+    """Reset cached holders before any t0 probes, including RateLimiter seeding.
+
+    For seed zero, choose entropy once per run. The probe and the subsequent
+    solver reset must see the same random realization within that run.
+    """
+    for holder in sampled:
+        if canonical_fn(holder["block"].block_fn) in STOCHASTIC_FNS:
+            if int(holder["template"].get("seed", 0)) == 0:
+                holder["run_seed"] = np.random.SeedSequence().entropy or 1
+        reset_sampled(holder)
+
+
 def reset_sampled(holder):
     """Fresh run-local params and no output yet (seeded at t0 by the runner)."""
     params = copy.deepcopy(holder["template"])
+    if "run_seed" in holder:
+        params["seed"] = holder["run_seed"]
     params["_init_start_"] = True
     holder["params"] = params
     holder["mode"] = None

@@ -132,7 +132,16 @@ class TestSourceKernels:
         assert set(first) <= {0.0, 1.0}
 
     def test_noise_zero_sigma_is_mu(self):
-        ex = get_kernel_builder("Noise")(_ctx(mu=3.0, sigma=0.0))
+        from types import SimpleNamespace
+        from diablos.blocks.noise import NoiseBlock
+        from diablos.core.engine.compiler_kernels.discrete import sample_update
+
+        ctx = _ctx(mu=3.0, sigma=0.0)
+        ctx.block = SimpleNamespace(
+            block_fn="Noise", block_instance=NoiseBlock(), effective_sample_time=0.1
+        )
+        ex = get_kernel_builder("Noise")(ctx)
+        sample_update(ctx.mode_registry["blk0"], 0.0, {})
         sig = {}
         ex(0.0, None, None, sig)
         assert sig["blk0"] == 3.0

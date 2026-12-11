@@ -31,7 +31,7 @@ def _ramp(gain=3.0, sim_time=2.0):
 
 
 def _noisy(sim_time=1.0):
-    """Constant + Noise -> Scope. Noise has no compiled kernel."""
+    """Constant + Noise -> Scope. Noise without a clock requires the interpreter."""
     b = DiagramBuilder(sim_time=sim_time, sim_dt=0.01)
     c = b.add_block("Constant", 0, 0, name="c", params={"value": 1.0})
     n = b.add_block("Noise", 0, 100, name="n", params={"seed": 7})

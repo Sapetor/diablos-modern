@@ -41,6 +41,27 @@ BLOCK_DEFAULTS = {
         "in_ports": 0,
         "out_ports": 1,
     },
+    "RandomSource": {
+        "category": "Sources",
+        "color": "#90EE90",
+        "b_type": 0,
+        "in_ports": 0,
+        "out_ports": 1,
+    },
+    "PacketLoss": {
+        "category": "Routing",
+        "color": "#87CEEB",
+        "b_type": 1,
+        "in_ports": 1,
+        "out_ports": 1,
+    },
+    "NetworkChannel": {
+        "category": "Routing",
+        "color": "#87CEEB",
+        "b_type": 1,
+        "in_ports": 1,
+        "out_ports": 1,
+    },
     "PRBS": {"category": "Sources", "color": "#90EE90", "b_type": 0, "in_ports": 0, "out_ports": 1},
     "FromFile": {
         "category": "Sources",

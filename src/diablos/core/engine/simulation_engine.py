@@ -391,6 +391,18 @@ class SimulationEngine:
                 logger.error(self.error_msg)
                 return False
 
+            # A clocked source already drew its t=0 sample in this pass.
+            # Loop 2 skips it as computed, so arm its clock here. Memory
+            # blocks instead advance and stamp their outputs in Loop 3.
+            if (
+                block.b_type == 0
+                and is_source
+                and block.name not in self.memory_blocks
+                and block.effective_sample_time > 0
+            ):
+                self.stamp_held_outputs(block, out_value)
+                block.schedule_next_execution(self.time_step)
+
             # Propagate outputs to children
             if out_value:
                 if (

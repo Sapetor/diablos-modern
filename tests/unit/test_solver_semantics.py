@@ -572,10 +572,18 @@ class TestCompileFallbackReason:
         assert engine.check_compilability([relay]) is True
         assert engine.get_compile_fallback_reason() is None
 
-    def test_an_uncompilable_block_says_so(self, qapp):
+    def test_unclocked_noise_explains_how_to_enable_hybrid_updates(self, qapp):
         from diablos.blocks.noise import NoiseBlock
 
         noise = _block(NoiseBlock, "Noise", 0, 0, 1)
         engine = self._engine([noise])
         assert engine.check_compilability([noise]) is False
+        assert "positive sample_time" in engine.get_compile_fallback_reason()
+
+    def test_an_uncompilable_block_says_so(self, qapp):
+        from diablos.blocks.variable_transport_delay import VariableTransportDelayBlock
+
+        delay = _block(VariableTransportDelayBlock, "VariableTransportDelay", 0, 2, 1)
+        engine = self._engine([delay])
+        assert engine.check_compilability([delay]) is False
         assert "no compiled kernel" in engine.get_compile_fallback_reason()
