@@ -24,10 +24,21 @@ def _p(**params):
     return {"_init_start_": True, **params}
 
 
+@pytest.fixture(scope="module")
+def loopback_udp():
+    """Skip only when the host denies a bare loopback bind, before testing DiaBloS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.bind(("127.0.0.1", 0))
+        except PermissionError as exc:
+            pytest.skip(f"Host does not permit local UDP listeners: {exc}")
+
+
 @pytest.fixture
-def receiver():
+def receiver(loopback_udp):
     block, params = UDPReceiveBlock(), _p(host="127.0.0.1", port=0, width=2, initial=-1.0)
     first = block.execute(0.0, {}, params)
+    assert not first.get("E"), first.get("error")
     port = hw.current(params).getsockname()[1]
     yield block, params, port, first
     hw.release(params.get("_io_handle_"))
@@ -195,7 +206,7 @@ class TestSerial:
 
 
 @pytest.mark.integration
-def test_headless_run_sends_at_the_sampling_rate(tmp_path):
+def test_headless_run_sends_at_the_sampling_rate(tmp_path, loopback_udp):
     from diablos.core.cli import run_diagram
     from diablos.core.diagram_builder import DiagramBuilder
 
