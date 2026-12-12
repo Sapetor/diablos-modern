@@ -2245,7 +2245,7 @@ diagram you are looking at.</p>
 </thead>
 <tbody>
 <tr>
-<td>Poles, zeros, Bode, margins of the whole loop</td>
+<td>Poles, zeros, Bode and optional open-loop margins</td>
 <td><strong>Analysis ▸ Linearize &amp; Analyze…</strong></td>
 </tr>
 <tr>
@@ -2290,6 +2290,9 @@ while holding the controller output fixed would omit the sampled feedback.</p>
 <li><strong>Outputs (signals)</strong> — which signals count as outputs <code>y</code></li>
 <li><strong>Find operating point (trim) first</strong> — solve for the equilibrium and
   linearize there instead of at the current state</li>
+<li><strong>Treat selected SISO transfer as open-loop L(s)</strong> — enable gain and phase
+  margins only when the chosen input and output already describe the loop
+  transfer for negative feedback. This option leaves the wiring intact.</li>
 </ul>
 <p>The result window is titled <strong>Linearized System Analysis</strong> and has five tabs:</p>
 <table>
@@ -2322,11 +2325,27 @@ while holding the controller output fixed would omit the sampled feedback.</p>
 </tr>
 </tbody>
 </table>
-<p>The <strong>Summary</strong> tab reports the state/input/output counts and names, whether the
-system is stable, its time constants and oscillatory modes, the gain and phase
-margins with their crossover frequencies, the transfer function, whether the
-system is controllable and observable, and the operating point it linearized
-about.</p>
+<p>The <strong>Summary</strong> tab lists the operating point, states, inputs, outputs,
+time constants, oscillatory modes, controllability and observability. It
+reports two kinds of stability for the continuous linearization.</p>
+<ul>
+<li><strong>Internal stability</strong> concerns the unforced state. A single integrator
+  is marginally stable. A double integrator is unstable because an initial
+  velocity can make position grow without bound. Repeated imaginary-axis
+  poles are allowed for marginal stability only when they are semisimple.</li>
+<li><strong>BIBO stability</strong> concerns the selected input and output with zero
+  initial state. A single integrator fails this test. An unstable state
+  can also be hidden from a particular input or output. Numerically
+  ambiguous cases can give an inconclusive result.</li>
+</ul>
+<p>For example, select the open loop <code>L(s) = 10/(s+1)²</code> and enable margins.
+The phase margin is about 36.87° at 3 rad/s. With unity feedback connected,
+the reference-to-output response is <code>T(s) = 10/(s²+2s+11)</code>. Leave the
+option off when plotting that response.</p>
+<p>Margins are estimates from the frequency sweep. With multiple isolated
+crossovers, the summary shows the signed margin closest to zero in dB or
+degrees. A missing crossover in the sampled band gives no numerical margin.
+A continuous interval of crossings is reported as non-isolated.</p>
 <h3 id="getting-the-model-out">Getting the model out<a class="headerlink" href="#getting-the-model-out" title="Permanent link">&para;</a></h3>
 <p>Three buttons at the bottom of the window:</p>
 <ul>
@@ -2378,7 +2397,9 @@ block you want, right-click it, and choose the generate action:</p>
 </tr>
 </tbody>
 </table>
-<p>No simulation run is needed. For the frequency response of a <em>closed loop with
+<p>The Bode and Nyquist block annotations assume the connected transfer is the
+open loop. Discrete plots use rad/s up to the Nyquist frequency <code>π/dt</code>.
+No simulation run is needed. For the frequency response of a <em>closed loop with
 nonlinearities in it</em>, use <strong>Linearize &amp; Analyze…</strong> instead.</p>
 <h2 id="lqr-design">LQR design<a class="headerlink" href="#lqr-design" title="Permanent link">&para;</a></h2>
 <p>Drop an <code>LQR</code> block, wire its <code>plant</code> input to a <code>StateSpace</code> block (so <code>A</code> and

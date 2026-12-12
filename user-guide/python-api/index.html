@@ -2232,6 +2232,16 @@ engines differ.</p>
 <a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>                    <span class="n">operating_point</span><span class="o">=</span><span class="n">trim</span><span class="p">[</span><span class="s2">"operating_point"</span><span class="p">])</span>
 <a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">lin</span><span class="p">[</span><span class="s2">"A"</span><span class="p">],</span> <span class="n">lin</span><span class="p">[</span><span class="s2">"B"</span><span class="p">],</span> <span class="n">lin</span><span class="p">[</span><span class="s2">"C"</span><span class="p">],</span> <span class="n">lin</span><span class="p">[</span><span class="s2">"D"</span><span class="p">]</span>             <span class="c1"># [[0.]], [[3.]], [[1.]], [[0.]]</span>
 </code></pre></div>
+<p>The linearization reports <code>stability</code> as <code>asymptotically_stable</code>, <code>marginal</code>,
+<code>unstable</code> or <code>inconclusive</code>. The boolean <code>is_stable</code> means asymptotic
+stability. With selected inputs and outputs, <code>is_bibo_stable</code> tests the
+reachable, observable dynamics. It is <code>None</code> for an inconclusive test or
+without an I/O selection. With multiple input channels, use the state-space
+matrices directly. The single-input <code>transfer_function</code> field is then <code>None</code>.</p>
+<p>Monte Carlo and sweep targets must name existing blocks and parameters.
+Use qualified names such as <code>Subsystem1/k</code> inside subsystems. Invalid
+targets, nonfinite or reversed uniform bounds, nonfinite sweep values and
+two axes targeting the same parameter raise <code>ValueError</code> before the first run.</p>
 <p>Monte Carlo gives every block with a <code>seed</code> parameter its own per-run seed, so
 the same <code>seed</code> reproduces the ensemble; <code>samplers={("k", "gain"): (1.0, 3.0)}</code>
 also draws a parameter per run. Both runners restore the diagram's parameters
