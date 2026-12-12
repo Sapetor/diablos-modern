@@ -28,6 +28,7 @@ from diablos.gui.themes.theme_manager import (
 )
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.i18n import tr
+from diablos.gui.transfer_labels import transfer_terms
 from diablos.core.icon_path import to_qpainterpath
 from diablos.core.models.block_shape import resolve_block_shape
 
@@ -352,7 +353,7 @@ NAME_LABEL_MIN_MAX_WIDTH = 160
 
 #: block_fns whose icon is centred text (a conservative width is reserved for it
 #: when deciding whether the port labels fit on the block face).
-_TEXT_ICON_FNS = frozenset({"PID"})
+_TEXT_ICON_FNS = frozenset({"PID", "Scope"})
 
 
 def block_label_layout(block):
@@ -935,6 +936,14 @@ class BlockRenderer:
             return
 
         fn = block.block_fn
+        if fn in ("TranFn", "DiscreteTranFn"):
+            terms = transfer_terms(
+                self._param_value(block, "numerator", None),
+                self._param_value(block, "denominator", None),
+                "z" if fn == "DiscreteTranFn" else "s",
+            )
+            if terms and self._draw_transfer(block, painter, terms):
+                return
         fraction = _FRACTION_TEXT_ICONS.get(fn)
         if fraction is not None:
             lines, kwargs = fraction
@@ -1110,6 +1119,32 @@ class BlockRenderer:
         painter.setFont(font)
 
     # --- Helper methods for common icon patterns ---
+
+    @staticmethod
+    def _draw_transfer(block, painter, terms):
+        """Use the actual polynomial when it fits, otherwise keep the symbolic icon."""
+        font = painter.font()
+        font.setWeight(QFont.Weight.Medium)
+        for pixels in range(min(block.height // 3, 16), 9, -1):
+            font.setPixelSize(pixels)
+            metrics = font_metrics(font)
+            if (
+                metrics.height() * 2 + 2 > block.height
+                or max(metrics.horizontalAdvance(t) for t in terms) > block.width - 8
+            ):
+                continue
+            painter.save()
+            painter.setFont(font)
+            painter.setPen(theme_manager.get_color("block_icon_color"))
+            half = block.height // 2
+            for i, term in enumerate(terms):
+                rect = QRect(block.left, block.top + i * half, block.width, half)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, term)
+            y = block.top + half
+            painter.drawLine(block.left + 9, y, block.left + block.width - 9, y)
+            painter.restore()
+            return True
+        return False
 
     def _draw_text_icon(self, block, painter, lines, italic=False, size_delta=2):
         font = painter.font()

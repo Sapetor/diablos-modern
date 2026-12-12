@@ -1,6 +1,6 @@
 """Long status messages used to push the toolbar tools into the overflow menu.
 
-The status pill doubles as the status-message display, and its QLabel was
+The toolbar used to repeat status-bar messages, and its QLabel was
 uncapped, so the pill grew to whatever the message needed -- 726 px for the
 stiffness warning, against 70 px idle. That pushed the toolbar's size hint past
 the window width, and QToolBar responded by silently moving the trailing items
@@ -8,7 +8,8 @@ the window width, and QToolBar responded by silently moving the trailing items
 the user the buttons had simply disappeared, and they stayed gone because the
 pill never shrank back on its own.
 
-The pill is now width-capped and elides, with the full text in its tooltip.
+File messages now stay in the status bar. Direct toolbar messages (including
+simulation errors) still need to elide and keep the full text in the tooltip.
 The invariant worth pinning is the one that makes eviction impossible: the
 toolbar's size hint fits inside the window's own minimum width no matter what
 is written to the status bar.
@@ -29,6 +30,7 @@ STIFFNESS = (
 def _clear_status(window):
     yield
     window.status_message.setText("")
+    window.toolbar.set_status("")
 
 
 @pytest.mark.parametrize(
@@ -45,29 +47,29 @@ def test_toolbar_still_fits_after_a_long_message(window, message):
 
 
 def test_pill_is_width_capped(window):
-    window.status_message.setText(STIFFNESS)
+    window.toolbar.set_status(STIFFNESS)
     pill = window.toolbar.status_pill
     assert pill.sizeHint().width() <= pill.maximumWidth()
 
 
 def test_elided_text_keeps_the_full_message_in_the_tooltip(window):
-    window.status_message.setText(STIFFNESS)
+    window.toolbar.set_status(STIFFNESS)
     pill = window.toolbar.status_pill
     assert pill._label.text() != STIFFNESS, "expected the label to be elided"
     assert pill.toolTip() == STIFFNESS
 
 
 def test_short_message_is_not_elided_and_gets_no_tooltip(window):
-    window.status_message.setText("Diagram opened")
+    window.toolbar.set_status("Diagram opened")
     pill = window.toolbar.status_pill
     assert pill._label.text() == "Diagram opened"
     assert pill.toolTip() == ""
 
 
 def test_pill_shrinks_back_after_a_long_message(window):
-    window.status_message.setText(STIFFNESS)
+    window.toolbar.set_status(STIFFNESS)
     wide = window.toolbar.status_pill.sizeHint().width()
-    window.status_message.setText("Ready")
+    window.toolbar.set_status("Ready")
     assert window.toolbar.status_pill.sizeHint().width() < wide
 
 

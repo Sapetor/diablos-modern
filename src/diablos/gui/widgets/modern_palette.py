@@ -240,8 +240,8 @@ class CompactBlockRow(QFrame):
 
         # Layout: 8px gutter · 6px dot · 6px gap · 22px glyph · 8px gap · name · stretch
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 0, 10, 0)
-        lay.setSpacing(8)
+        lay.setContentsMargins(6, 0, 6, 0)
+        lay.setSpacing(5)
 
         self.dot = _CategoryDot(category_name)
         lay.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1420,6 +1420,9 @@ class ModernBlockPalette(QWidget):
         cf = QFont()
         cf.setPointSize(9)
         self.count_label.setFont(cf)
+        self.count_label.setMinimumWidth(
+            self.count_label.fontMetrics().horizontalAdvance("999") + 6
+        )
         self.count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.count_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         hl.addWidget(self.count_label, 1)
@@ -1794,7 +1797,7 @@ class ModernBlockPalette(QWidget):
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
         """)
         # Style the small count badge
-        self.count_label.setStyleSheet(f"color:{text2}; background: transparent; padding: 2px 6px;")
+        self.count_label.setStyleSheet(f"color:{text2}; background: transparent; padding: 2px 0;")
 
     # -- Favorites / Recent -------------------------------------------------
 

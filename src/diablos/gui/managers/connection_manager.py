@@ -354,6 +354,7 @@ class ConnectionManager:
                         # (DLine.__init__ has no block knowledge, so feedback
                         # and obstacle-avoiding routes need this pass).
                         self.route_line_for_mode(new_line, state.default_routing_mode)
+                        self.avoid_block_crossings(new_line)
                         logger.info(
                             f"Line created: {src_name} -> {dst_name} (routing: {state.default_routing_mode})"
                         )
@@ -375,6 +376,24 @@ class ConnectionManager:
         except Exception as e:
             logger.error(f"Error in finish_line_creation: {str(e)}")
             self.cancel_line_creation()
+
+    def avoid_block_crossings(self, line):
+        """Keep clear curves. Detour new wires crossing an unrelated block."""
+        if line.routing_mode != "bezier" or line.modified:
+            return False
+        from PyQt6.QtCore import QRectF
+        from PyQt6.QtGui import QPainterPathStroker
+
+        # intersects() fills an open curve back to its start. Test only
+        # the visible stroke or the invisible closing chord causes detours.
+        stroke = QPainterPathStroker().createStroke(line.path)
+        for block in self.dsim.blocks_list:
+            if block.name in (line.srcblock, line.dstblock):
+                continue
+            body = QRectF(block.left, block.top, block.width, block.height)
+            if stroke.intersects(body):
+                return self.auto_route_line(line, push_undo=False)
+        return False
 
     def route_line_for_mode(self, line: Any, mode: str) -> None:
         """Apply ``mode`` to ``line`` and compute its path from live block positions.

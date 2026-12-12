@@ -11,9 +11,11 @@ inputs, tag problems, algebraic loops) and autosaves before it runs.
 
 ## Simulation Configuration
 
-Every run opens the **Simulation Configuration** dialog, pre-filled from the
-diagram's stored settings. The values you confirm are saved into the `.diablos`
-file, so a diagram carries its own solver setup.
+The toolbar shows the current solver and end time. Click the solver or press
+<kbd>Ctrl</kbd>+<kbd>E</kbd> to open **Simulation Configuration**. A new
+diagram asks you to confirm its settings on the first run. Subsequent runs
+reuse the settings unless you select **Ask before every run**. Saving the
+diagram also saves its solver settings.
 
 ### Solver Configuration
 
@@ -160,12 +162,30 @@ Scope blocks show time-series data. Multiple inputs appear as separate traces,
 the mouse wheel zooms and dragging pans. The previous run's traces are drawn
 dimmed and dashed behind the live ones for comparison.
 
-**Show Plots** (Simulation menu) opens the Waveform Inspector: the last runs,
-toggleable traces, a time slider, CSV export of the selected traces, and
-optional on-disk persistence of the run history.
+Scope windows can export a publication figure to PDF, PNG at 300 dpi, or SVG.
 
-Scope windows can also export a publication figure — serif matplotlib output to
-PDF, PNG at 300 dpi, or SVG.
+### Compare step responses
+
+Open **Simulation ▸ Show Plots** to see recent runs in the Waveform Inspector.
+New runs appear as they finish. Double-click a run to rename it, then select
+the runs and traces you want to compare.
+
+1. Open `c01_tank_feedback`. Set the reference delay to 0 and the duration to 5 s.
+2. Run with `Kp` equal to 1, 4 and 12. Select only the tank level in each run.
+3. Click **Compare steps** and set **Target** to 8. Only the highest gain
+   reaches and stays within the 2% band during these five seconds.
+
+![Tank output and measured step metrics for three gains](../images/compare-steps.png)
+
+The calculation assumes the step starts at the first sample. Overshoot and
+the 2% band use the change from the initial value to the target. Settling
+time starts at the first sample and ends when all remaining samples are in
+the band. A dash means the trace did not settle or the metric is undefined.
+**End error** is the target minus the last sample. A longer run can change it.
+
+**Export CSV** writes the selected traces. Traces sampled at the same times
+share a time column. Otherwise each trace has its own time and value columns.
+Enable **Persist history** to keep the runs on disk.
 
 ### Field visualizations
 

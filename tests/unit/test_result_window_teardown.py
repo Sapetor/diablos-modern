@@ -29,7 +29,7 @@ def _windows():
         "ensemble": (lambda: EnsembleResultWindow(ensemble()), 2),
         "sweep_1d": (lambda: SweepResultWindow(_sweep_1d()), 2),
         "sweep_2d": (lambda: SweepResultWindow(_sweep_2d()), 1),
-        "linearization": (lambda: LinearizationResultWindow(linearized()), 5),
+        "linearization": (lambda: LinearizationResultWindow(linearized()), 6),
         "operating_point": (lambda: OperatingPointWindow(trim()), 0),
     }
 

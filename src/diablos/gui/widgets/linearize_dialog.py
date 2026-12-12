@@ -31,8 +31,11 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QDialogButtonBox,
     QGroupBox,
+    QWidget,
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QRectF
+from PyQt6.QtGui import QPainter, QTransform, QPen
+from diablos.gui.themes.theme_manager import theme_manager
 
 from diablos.core.i18n import tr
 
@@ -41,6 +44,81 @@ logger = logging.getLogger(__name__)
 # b_type values used across DiaBloS: 0 = source, 1 = state, 2 = algebraic,
 # 3 = sink. Sources are the natural "input" candidates for linearization.
 _SOURCE_B_TYPE = 0
+
+
+class _SignalPicker(QWidget):
+    """Fit the actual scene in a non-editing view. The lists own selection."""
+
+    def __init__(self, dialog, canvas):
+        super().__init__(dialog)
+        self.dialog = dialog
+        self.canvas = canvas
+        self.mapping = QTransform()
+        self.setMinimumHeight(165)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    @staticmethod
+    def _rect(block):
+        return QRectF(block.left, block.top, block.width, block.height)
+
+    def paintEvent(self, event):
+        blocks = self.canvas.dsim.blocks_list
+        if not blocks:
+            return
+        bounds = QRectF()
+        for block in blocks:
+            bounds = bounds.united(self._rect(block))
+        for wire in self.canvas.dsim.line_list:
+            bounds = bounds.united(wire.path.boundingRect().adjusted(-1, -1, 1, 1))
+        bounds = bounds.adjusted(-32, -16, 32, 32)
+        scale = min(self.width() / bounds.width(), self.height() / bounds.height(), 2.0)
+        self.mapping = (
+            QTransform()
+            .translate(self.width() / 2, self.height() / 2)
+            .scale(scale, scale)
+            .translate(-bounds.center().x(), -bounds.center().y())
+        )
+        painter = QPainter(self)
+        try:
+            painter.fillRect(self.rect(), theme_manager.get_color("canvas_background"))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setTransform(self.mapping)
+            renderer = self.canvas.rendering_manager
+            with renderer.decorations_suppressed():
+                renderer.render_content(painter)
+            for listing, color, margin in (
+                (self.dialog.input_list, "accent_primary", 6),
+                (self.dialog.output_list, "success", 4),
+            ):
+                selected = self.dialog._selected_names(listing)
+                painter.setPen(QPen(theme_manager.get_color(color), 2 / scale))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                for block in blocks:
+                    if block.name in selected:
+                        painter.drawRoundedRect(
+                            self._rect(block).adjusted(-margin, -margin, margin, margin), 9, 9
+                        )
+        finally:
+            painter.end()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        point = self.mapping.inverted()[0].map(event.position())
+        for block in reversed(self.canvas.dsim.blocks_list):
+            if self._rect(block).contains(point):
+                listing = (
+                    self.dialog.input_list
+                    if self.dialog._is_input_candidate(block)
+                    else self.dialog.output_list
+                )
+                for i in range(listing.count()):
+                    item = listing.item(i)
+                    if item.data(Qt.ItemDataRole.UserRole) == block.name:
+                        item.setSelected(not item.isSelected())
+                        listing.scrollToItem(item)
+                        return
+                return
 
 
 class LinearizeDialog(QDialog):
@@ -68,8 +146,43 @@ class LinearizeDialog(QDialog):
         self.loop_checkbox.setToolTip(
             tr("Use only for an already open loop. This does not disconnect feedback.")
         )
+        # The native macOS indicator can disappear against custom dialog backgrounds.
+        for option in (self.trim_checkbox, self.loop_checkbox):
+            option.setStyleSheet("""
+                QCheckBox::indicator { width: 12px; height: 12px; border: 1px solid #8793a4; border-radius: 3px; }
+                QCheckBox::indicator:checked { background: #2471da; border: 2px solid #84b0fe; }
+                QCheckBox::indicator:disabled { border-color: #a2acbb; }
+            """)
         self._setup_ui()
         self._populate()
+        for listing in (self.input_list, self.output_list):
+            listing.itemSelectionChanged.connect(self._sync_selection)
+        self._sync_selection()
+
+    def _sync_selection(self):
+        inputs = self.input_list.selectedItems()
+        outputs = self.output_list.selectedItems()
+        paired = bool(inputs) == bool(outputs)
+        self.button_box.button(QDialogButtonBox.StandardButton.Ok).setEnabled(paired)
+        self.loop_checkbox.setEnabled(len(inputs) == len(outputs) == 1)
+        if not self.loop_checkbox.isEnabled():
+            self.loop_checkbox.setChecked(False)
+        if not paired:
+            hint = tr("Choose both input and output signals, or clear both lists.")
+        elif not inputs:
+            hint = tr("States only")
+        else:
+            hint = "  →  ".join(
+                ", ".join(item.text() for item in group) for group in (inputs, outputs)
+            )
+        self.selection_label.setToolTip(hint)
+        self.selection_label.setText(
+            self.selection_label.fontMetrics().elidedText(
+                hint, Qt.TextElideMode.ElideRight, max(400, self.width() - 60)
+            )
+        )
+        if self.picker is not None:
+            self.picker.update()
 
     # ------------------------------------------------------------------ UI ---
     def _setup_ui(self):
@@ -85,6 +198,22 @@ class LinearizeDialog(QDialog):
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
+
+        canvas = getattr(self.parent(), "canvas", None)
+        self.picker = None
+        if (
+            canvas is not None
+            and self.dsim.blocks_list
+            and not getattr(self.dsim, "navigation_stack", None)
+        ):
+            self.resize(750, 580)
+            intro.setText(
+                tr(
+                    "Click a source to select an input and a block to select an output. Click again to clear."
+                )
+            )
+            self.picker = _SignalPicker(self, canvas)
+            layout.addWidget(self.picker, 3)
 
         lists_layout = QHBoxLayout()
 
@@ -102,7 +231,12 @@ class LinearizeDialog(QDialog):
         out_v.addWidget(self.output_list)
         lists_layout.addWidget(out_group)
 
-        layout.addLayout(lists_layout)
+        layout.addLayout(lists_layout, 2)
+        self.selection_label = QLabel()
+        self.selection_label.setWordWrap(True)
+        self.selection_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.selection_label.setStyleSheet("font-weight: bold; padding: 4px;")
+        layout.addWidget(self.selection_label)
 
         layout.addWidget(self.trim_checkbox)
         layout.addWidget(self.loop_checkbox)
@@ -110,6 +244,8 @@ class LinearizeDialog(QDialog):
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        self.button_box.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Analyze"))
+        self.button_box.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancel"))
         self.button_box.accepted.connect(self.accept)
         self.button_box.rejected.connect(self.reject)
         layout.addWidget(self.button_box)

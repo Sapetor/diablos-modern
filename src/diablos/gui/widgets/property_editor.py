@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import pyqtSignal, Qt, QSize
 from PyQt6.QtGui import QColor, QFont, QPalette
 from diablos.gui.themes.theme_manager import theme_manager
+from diablos.gui.transfer_labels import TransferLabel, transfer_terms
 from diablos.core.workspace import WorkspaceManager
 from diablos.core.i18n import tr, tr_noop
 
@@ -451,24 +452,24 @@ class PropertyEditor(QFrame):
         method = getattr(self._dsim, "solver_method", "RK45")
         if str(method).strip().lower() == AUTO_SOLVER_METHOD:
             method = tr("auto ({resolved})", resolved=AUTO_RESOLVED_METHOD)
-        solver_fields.append((tr("solver"), method))
+        solver_fields.append((tr("Method"), method))
         # Step / duration
         sim_dt = getattr(self._dsim, "sim_dt", None)
         sim_time = getattr(self._dsim, "sim_time", None)
         if sim_dt is not None:
-            solver_fields.append((tr("step_size"), f"{sim_dt} s"))
+            solver_fields.append((tr("Step size"), f"{sim_dt} s"))
         if sim_time is not None:
-            solver_fields.append((tr("duration"), f"{sim_time} s"))
+            solver_fields.append((tr("Duration"), f"{sim_time} s"))
         # Tolerances (relevant to adaptive solvers)
         for attr, label in [("rtol", "rtol"), ("atol", "atol")]:
             if hasattr(self._dsim, attr):
                 solver_fields.append((label, str(getattr(self._dsim, attr))))
         # Fast solver
         fast = getattr(self._main_window, "use_fast_solver", False) if self._main_window else False
-        solver_fields.append((tr("fast_solver"), tr("✓ on") if fast else tr("off")))
+        solver_fields.append((tr("Fast solver"), tr("✓ on") if fast else tr("off")))
         # Zero-crossing detection (fast solver only)
         zc = getattr(self._dsim, "zero_crossing", True)
-        solver_fields.append((tr("zero_crossing"), tr("✓ on") if zc else tr("off")))
+        solver_fields.append((tr("Zero crossings"), tr("✓ on") if zc else tr("off")))
         # Last-run rows: why the compiled path was declined (if it was), and
         # the stiffness verdict (see solver_diagnostics.estimate_stiffness).
         # Both are hidden rather than stubbed when there is nothing to say.
@@ -755,6 +756,10 @@ class PropertyEditor(QFrame):
         self._mask = _block_mask(self.block)
 
         self._create_block_header()
+        self.transfer_preview = None
+        if getattr(self.block, "block_fn", "") in ("TranFn", "DiscreteTranFn"):
+            self.transfer_preview = TransferLabel(self._transfer_terms(), self)
+            self._main_layout.addWidget(self.transfer_preview)
         self._create_name_field()
         self._create_port_count_field()
 
@@ -782,6 +787,11 @@ class PropertyEditor(QFrame):
         self._main_layout.addStretch(1)
         self._update_theme()
 
+    def _transfer_terms(self):
+        params = self.block.params
+        variable = "z" if self.block.block_fn == "DiscreteTranFn" else "s"
+        return transfer_terms(params.get("numerator"), params.get("denominator"), variable)
+
     def _create_block_header(self):
         """Block identity: type name, category badge, port count."""
         header = QWidget()
@@ -796,7 +806,12 @@ class PropertyEditor(QFrame):
                 self.block, "name", "Block"
             )
         text_color = theme_manager.get_color("text_primary").name()
+        if self._mask is None and type_name == "TranFn":
+            type_name = tr("Transfer Function")
+        elif self._mask is None and type_name == "DiscreteTranFn":
+            type_name = tr("Discrete Transfer Function")
         type_label = QLabel(type_name)
+        type_label.setWordWrap(True)
         type_label.setStyleSheet(f"color: {text_color}; font-weight: bold; font-size: 14px;")
         h_layout.addWidget(type_label)
 
@@ -903,6 +918,8 @@ class PropertyEditor(QFrame):
             return
         block_name = getattr(self.block, "name", "Unknown")
         self.property_changed.emit(block_name, prop_name, new_value)
+        if getattr(self, "transfer_preview", None) and prop_name in ("numerator", "denominator"):
+            self.transfer_preview.set_terms(self._transfer_terms())
 
     # ── Parameter categorization (#4) ───────────────────────────
 
@@ -939,7 +956,17 @@ class PropertyEditor(QFrame):
         group = self._get_param_group(key, meta)
 
         text_color = theme_manager.get_color("text_primary").name()
-        label = QLabel(f"{key.replace('_', ' ').title()}:")
+        friendly = {
+            "numerator": tr("Numerator"),
+            "denominator": tr("Denominator"),
+            "sampling_time": tr("Sample time (s)"),
+            "sample_time": tr("Sample time (s)"),
+            "delay": tr("Delay (s)"),
+            "gain": tr("Gain"),
+            "value": tr("Value"),
+            "initial_condition": tr("Initial condition"),
+        }
+        label = QLabel(friendly.get(key, key.replace("_", " ").title()) + ":")
         label.setStyleSheet(f"color: {text_color}; font-weight: bold; font-size: 12px;")
 
         # Per-param tooltip (#2). `doc` is a runtime string pulled from the

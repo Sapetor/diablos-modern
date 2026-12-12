@@ -139,8 +139,8 @@ class PlatformConfig:
     @property
     def splitter_left_width(self) -> int:
         """Initial width for left splitter panel - calculated to fit palette."""
-        # Use the calculated palette width as the initial splitter size
-        return self.calculate_palette_width()
+        # Leave room for translated block names. Users can still shrink the panel.
+        return max(228, self.calculate_palette_width())
 
     @property
     def splitter_property_percent(self) -> float:

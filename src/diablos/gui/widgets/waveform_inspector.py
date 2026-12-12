@@ -12,6 +12,12 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QMessageBox,
     QCheckBox,
+    QDoubleSpinBox,
+    QInputDialog,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QAbstractItemView,
 )
 from PyQt6.QtCore import Qt
 
@@ -21,10 +27,40 @@ from PyQt6.QtCore import Qt
 from diablos.core.i18n import tr as _tr
 
 
+def step_metrics(time, values, target):
+    """Observed step metrics from the first sample, using a 2% target band.
+
+    End error is measured at the last sample, without assuming convergence.
+    A zero step amplitude has no relative overshoot or settling band.
+    """
+    t = np.asarray(time, dtype=float)
+    y = np.asarray(values, dtype=float)
+    n = min(len(t), len(y))
+    if (
+        n < 2
+        or y.ndim != 1
+        or not np.all(np.isfinite(y[:n]))
+        or not np.all(np.isfinite(t[:n]))
+        or np.any(np.diff(t[:n]) < 0)
+    ):
+        return (None,) * 4
+    y = y[:n]
+    delta = target - y[0]
+    error = target - y[-1]
+    if not delta:
+        return y[-1], None, None, error
+    relative = (y - target) / delta
+    overshoot = max(0.0, relative.max() * 100)
+    outside = np.flatnonzero(np.abs(relative) > 0.02 + 1e-12)
+    first = outside[-1] + 1 if len(outside) else 0
+    settled = t[first] - t[0] if first < n else None
+    return y[-1], overshoot, settled, error
+
+
 class WaveformInspector(QWidget):
     """
     Waveform inspector with run history overlay.
-    - Stacked traces with shared time base
+    - Overlaid traces with independent time bases
     - Toggle runs and individual traces
     - Scrub line shows value at cursor
     - Export selected traces to CSV
@@ -43,6 +79,7 @@ class WaveformInspector(QWidget):
         self.timeline = None
         self.traces = []
         self.active_traces = set()
+        self._hidden_traces = set()
         self.persist_enabled = bool(getattr(dsim, "run_history_persist_enabled", False))
 
         self.setWindowTitle(_tr("Waveform Inspector"))
@@ -57,12 +94,9 @@ class WaveformInspector(QWidget):
 
         self.run_list = QListWidget()
         self.run_list.itemChanged.connect(self._on_run_changed)
-        for idx, run in enumerate(self.run_history):
-            item = QListWidgetItem(self._run_display_name(run))
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked)
-            self.run_list.addItem(item)
-        left.addWidget(QLabel(_tr("Runs")))
+        self.run_list.itemDoubleClicked.connect(self._rename_run)
+        self._fill_runs()
+        left.addWidget(QLabel(_tr("Runs · double-click to rename")))
         left.addWidget(self.run_list)
 
         run_controls = QHBoxLayout()
@@ -84,11 +118,22 @@ class WaveformInspector(QWidget):
 
         # Right: plot + controls
         right = QVBoxLayout()
+        right.setSpacing(4)
         root.addLayout(right, 1)
 
-        self.plot = pg.PlotWidget(title=_tr("Scopes"))
+        from diablos.gui.themes.theme_manager import theme_manager
+
+        self.plot = pg.PlotWidget()
+        # Reserve room for the axes and data even in the bottom dock.
+        self.plot.setMinimumHeight(140)
+        self.plot.setBackground(theme_manager.get_color("canvas_background"))
+        ink = theme_manager.get_color("text_primary").name()
+        for side in ("bottom", "left"):
+            self.plot.getAxis(side).setTextPen(ink)
         self.plot.showGrid(x=True, y=True)
-        self.plot.addLegend()
+        legend_bg = pg.mkColor(theme_manager.get_color("canvas_background"))
+        legend_bg.setAlpha(220)
+        self.plot.addLegend(offset=(-8, -6), labelTextColor=ink, brush=legend_bg)
         self.vline = pg.InfiniteLine(
             angle=90, movable=True, pen=pg.mkPen(color="r", style=Qt.PenStyle.DashLine)
         )
@@ -100,7 +145,7 @@ class WaveformInspector(QWidget):
 
         # Scrub slider
         slider_row = QHBoxLayout()
-        slider_row.addWidget(QLabel(_tr("Scrub")))
+        slider_row.addWidget(QLabel(_tr("Time (s)")))
         self.scrub = QSlider(Qt.Orientation.Horizontal)
         self.scrub.setMinimum(0)
         self.scrub.setMaximum(
@@ -109,7 +154,11 @@ class WaveformInspector(QWidget):
         self.scrub.valueChanged.connect(self._on_scrub)
         slider_row.addWidget(self.scrub, 1)
         self.readout = QLabel(_tr("t = -, values = -"))
-        slider_row.addWidget(self.readout)
+        self.readout.setWordWrap(True)
+        self.readout.setTextFormat(Qt.TextFormat.PlainText)
+        self.readout.setMaximumWidth(370)
+        self.readout.setMaximumHeight(36)
+        slider_row.addWidget(self.readout, 1)
         right.addLayout(slider_row)
 
         # Buttons
@@ -118,10 +167,49 @@ class WaveformInspector(QWidget):
         export_btn.clicked.connect(self._export_csv)
         autoscale_btn = QPushButton(_tr("Autoscale"))
         autoscale_btn.clicked.connect(self._autoscale)
+        self.compare = QPushButton(_tr("Compare steps"))
+        self.compare.setCheckable(True)
+        self.target = QDoubleSpinBox()
+        self.target.setRange(-1e9, 1e9)
+        self.target.setDecimals(5)
+        self.target.setValue(1.0)
+        self.target.setPrefix(_tr("Target") + "  ")
+        self.target.setVisible(False)
+        self.compare.toggled.connect(self.target.setVisible)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            [
+                _tr("Trace"),
+                _tr("Final"),
+                _tr("Overshoot (%)"),
+                _tr("Settling (s)"),
+                _tr("End error"),
+            ]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(24)
+        self.table.setMinimumHeight(96)
+        self.table.setMaximumHeight(180)
+        self.table.setVisible(False)
+        self.table.setToolTip(
+            _tr(
+                "Assumes a step at the first sample. Settling requires staying within 2% of the step size through the end of the run."
+            )
+        )
+        self.compare.setToolTip(self.table.toolTip())
+        self.compare.toggled.connect(self.table.setVisible)
+        self.compare.toggled.connect(self._refresh_metrics)
+        self.target.valueChanged.connect(self._refresh_metrics)
+        btns.addWidget(self.compare)
+        btns.addWidget(self.target)
         btns.addWidget(export_btn)
         btns.addWidget(autoscale_btn)
         btns.addStretch()
         right.addLayout(btns)
+        right.addWidget(self.table)
 
         # Build traces now that widgets exist
         self._rebuild_traces()
@@ -129,30 +217,97 @@ class WaveformInspector(QWidget):
         self._update_scrub_max()
         self._update_readout()
 
+    def refresh_history(self):
+        """Bring an open dock up to date when another simulation completes."""
+        history = list(self.dsim.run_history)
+        if len(history) == len(self.run_history) and all(
+            a is b for a, b in zip(history, self.run_history)
+        ):
+            return
+        hidden = {id(r) for i, r in enumerate(self.run_history) if i not in self.active_runs}
+        self._hidden_traces.intersection_update(id(t) for r in history for t in r["traces"])
+        self.run_history = history
+        self.active_runs = {i for i, r in enumerate(history) if id(r) not in hidden}
+        self._fill_runs()
+        self._rebuild_traces()
+        self._refresh_curves()
+        self._update_readout()
+
+    def _fill_runs(self):
+        self.run_list.blockSignals(True)
+        self.run_list.clear()
+        for i, run in enumerate(self.run_history):
+            item = QListWidgetItem(self._run_display_name(run))
+            item.setCheckState(
+                Qt.CheckState.Checked if i in self.active_runs else Qt.CheckState.Unchecked
+            )
+            self.run_list.addItem(item)
+        self.run_list.blockSignals(False)
+
+    def _rename_run(self, item):
+        index = self.run_list.row(item)
+        run = self.run_history[index]
+        name, accepted = QInputDialog.getText(
+            self, _tr("Rename run"), _tr("Name"), text=run["name"]
+        )
+        if not accepted or not name.strip():
+            return
+        run["name"] = name.strip()
+        self.run_list.blockSignals(True)
+        item.setText(self._run_display_name(run))
+        self.run_list.blockSignals(False)
+        for trace in self.traces:
+            if trace["run_idx"] == index:
+                trace["name"] = f"{run['name']}: {trace['signal']}"
+        self._populate_trace_list()
+        self._refresh_curves()
+        self._update_readout()
+        self.dsim.save_run_history()
+
+    def _refresh_metrics(self):
+        if not self.compare.isChecked():
+            return
+        self.table.setRowCount(len(self.active_traces))
+        for row, index in enumerate(sorted(self.active_traces)):
+            trace = self.traces[index]
+            metrics = step_metrics(trace["time"], trace["y"], self.target.value())
+            values = [trace["name"]] + ["—" if v is None else f"{v:.5g}" for v in metrics]
+            for col, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.table.setItem(row, col, item)
+
     def _rebuild_traces(self):
-        """
-        Flatten active runs into self.traces and a shared timeline (use longest).
-        """
+        """Preserve trace choices across run toggles and automatic history refreshes."""
         self.traces = []
         self.timeline = None
-        # Use the longest timeline among active runs for scrub slider; per-trace data remains per-run
+        # Use the latest ending run for the slider. Curves have independent time grids.
         for run_idx, run in enumerate(self.run_history):
             if run_idx not in self.active_runs:
                 continue
             run_name = run["name"]
-            if self.timeline is None or len(run["timeline"]) > len(self.timeline):
+            if len(run["timeline"]) and (
+                self.timeline is None or run["timeline"][-1] > self.timeline[-1]
+            ):
                 self.timeline = run["timeline"]
             for tr in run["traces"]:
                 trace_copy = {
                     "name": f"{run_name}: {tr['name']}",
+                    "signal": tr["name"],
+                    "source_id": id(tr),
                     "y": tr["y"],
+                    "time": run["timeline"],
                     "step": tr.get("step", False),
                     "run_idx": run_idx,
                 }
                 self.traces.append(trace_copy)
 
         # rebuild trace list UI
-        self.active_traces = set(range(len(self.traces)))
+        self.active_traces = {
+            i
+            for i, trace in enumerate(self.traces)
+            if trace["source_id"] not in self._hidden_traces
+        }
         self._populate_trace_list()
         self._update_scrub_max()
 
@@ -191,26 +346,27 @@ class WaveformInspector(QWidget):
             step_mode = tr.get("step", False)
             # Align lengths
             y = tr["y"]
-            x = self.timeline
+            x = tr["time"]
             if x is None or len(x) == 0 or len(y) == 0:
                 continue
-            if step_mode and len(x) == len(y):
-                x = np.append(x, x[-1] + (x[-1] - x[-2] if len(x) > 1 else 1.0))
-            elif len(x) > len(y):
-                x = x[: len(y)]
-            elif len(x) < len(y):
-                y = y[: len(x)]
-            # Color offset per run
-            pen = pg.intColor(tr.get("run_idx", 0), hues=max(len(self.run_history), 8))
-            curve = self.plot.plot(x, y, stepMode=step_mode, pen=pen, name=tr["name"])
+            n = min(len(x), len(y))
+            x, y = x[:n], y[:n]
+            colors = ("#2878da", "#da5a32", "#0c9a74", "#9661d8", "#c4498c", "#b38a12")
+            pen = pg.mkPen(colors[idx % len(colors)], width=2)
+            curve = self.plot.plot(
+                x, y, stepMode="right" if step_mode else None, pen=pen, name=tr["name"]
+            )
             self.curves.append(curve)
+        self._refresh_metrics()
 
     def _on_trace_changed(self, item):
         idx = self.trace_list.row(item)
         if item.checkState() == Qt.CheckState.Checked:
             self.active_traces.add(idx)
+            self._hidden_traces.discard(self.traces[idx]["source_id"])
         else:
             self.active_traces.discard(idx)
+            self._hidden_traces.add(self.traces[idx]["source_id"])
         self._refresh_curves()
         self._update_readout()
 
@@ -229,9 +385,10 @@ class WaveformInspector(QWidget):
         if idx < 0 or idx >= len(self.run_history):
             return
         self.run_history[idx]["pinned"] = not self.run_history[idx].get("pinned", False)
+        self.run_list.blockSignals(True)
         self.run_list.item(idx).setText(self._run_display_name(self.run_history[idx]))
+        self.run_list.blockSignals(False)
         if self.dsim:
-            self.dsim.run_history = self.run_history
             self.dsim.save_run_history()
 
     def _toggle_persist(self, checked):
@@ -269,18 +426,21 @@ class WaveformInspector(QWidget):
             )
             run_timeline = run["timeline"] if run is not None else None
             if run_timeline is not None and len(run_timeline):
-                tr_idx = int(np.searchsorted(run_timeline, t, side="left"))
+                tr_idx = int(np.searchsorted(run_timeline, t, side="right")) - 1
                 tr_idx = min(max(tr_idx, 0), len(run_timeline) - 1)
             else:
                 tr_idx = idx
-            if tr_idx >= len(y):
+            if tr_idx >= len(y) or (
+                run_timeline is not None
+                and len(run_timeline)
+                and not run_timeline[0] <= t <= run_timeline[-1]
+            ):
                 vals.append(_tr("{name}: n/a", name=tr["name"]))
             else:
                 vals.append(f"{tr['name']}: {y[tr_idx]:.4g}")
         values_text = "; ".join(vals) if vals else _tr("no active traces")
-        self.readout.setText(
-            _tr("t = {time:.4g}, {values}", time=self.timeline[idx], values=values_text)
-        )
+        self.readout.setText(_tr("t = {time:.4g}, {values}", time=t, values=values_text))
+        self.readout.setToolTip(self.readout.text())
         self.scrub.blockSignals(True)
         self.scrub.setValue(idx)
         self.scrub.blockSignals(False)
@@ -304,22 +464,28 @@ class WaveformInspector(QWidget):
                 self, _tr("No Selection"), _tr("Select at least one trace to export.")
             )
             return
-        # Align all columns to a common length so column_stack cannot fail on
-        # traces that are shorter than the (longest-run) timeline.
-        n = len(self.timeline)
-        for i in active:
-            n = min(n, len(self.traces[i]["y"]))
-        if n == 0:
-            QMessageBox.warning(self, _tr("No Data"), _tr("Selected traces contain no samples."))
-            return
-        data_cols = [self.timeline[:n]]
-        header = ["time"]
-        for i in active:
-            data_cols.append(self.traces[i]["y"][:n])
-            header.append(self.traces[i]["name"])
+        # Different sample rates must keep their own timestamps. Pad shorter
+        # columns with blanks instead of truncating them or inventing samples.
+        import csv
+        from itertools import zip_longest
+
+        columns, header = [], []
+        selected = [self.traces[i] for i in active]
+        shared = all(np.array_equal(t["time"], selected[0]["time"]) for t in selected)
+        if shared:
+            header.append("time")
+            columns.append(selected[0]["time"])
+        for trace in selected:
+            if not shared:
+                header.append("time " + trace["name"])
+                columns.append(trace["time"])
+            header.append(trace["name"])
+            columns.append(trace["y"])
         try:
-            mat = np.column_stack(data_cols)
-            np.savetxt(filepath, mat, delimiter=",", header=",".join(header), comments="")
+            with open(filepath, "w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(header)
+                writer.writerows(zip_longest(*columns, fillvalue=""))
         except (ValueError, OSError) as exc:
             QMessageBox.warning(
                 self, _tr("Export Failed"), _tr("Could not export CSV:\n{error}", error=exc)

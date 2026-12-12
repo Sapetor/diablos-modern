@@ -268,6 +268,14 @@ class DiagramService:
                 if hasattr(self.main_window, "center_splitter")
                 else [],
             }
+            # A lecture view is temporary, even when the user saves during it.
+            previous = getattr(self.main_window, "_presentation_view", None)
+            if isinstance(previous, tuple):
+                ui_state.update(
+                    zoom_factor=previous[0],
+                    main_splitter_sizes=previous[2],
+                    center_splitter_sizes=previous[3],
+                )
             diagram_data["ui_state"] = ui_state
 
             atomic_write_json(filename, diagram_data)

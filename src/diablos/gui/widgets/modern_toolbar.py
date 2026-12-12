@@ -576,6 +576,10 @@ class _TransportGroup(QWidget):
         # Last values handed to set_time(), so retranslate_ui() can rebuild the
         # readout in the new language without waiting for the next sim tick.
         self._last_time = (0.0, 10.0)
+        self.play_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.settings_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._label_play()
+        self.set_method("RK45")
 
         self.play_btn.clicked.connect(self.play)
         self.pause_btn.clicked.connect(self.pause)
@@ -603,15 +607,29 @@ class _TransportGroup(QWidget):
     def _mk_btn(self, icon_kind: str, obj_name: str, tip: str) -> QToolButton:
         b = QToolButton()
         b.setObjectName(obj_name)
-        b.setIcon(_make_icon(icon_kind, 16))
+        b.setIcon(_make_icon(icon_kind, 16, "#ffffff" if icon_kind == "play" else None))
         b.setIconSize(QSize(16, 16))
         b.setFixedSize(QSize(28, 26))
         b.setToolTip(tip)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         return b
 
+    def _label_play(self):
+        label = tr("Run")
+        self.play_btn.setText(label)
+        self.play_btn.setFixedWidth(
+            max(70, self.play_btn.fontMetrics().horizontalAdvance(label) + 42)
+        )
+
+    def set_method(self, method):
+        label = str(method)
+        self.settings_btn.setText(label)
+        self.settings_btn.setFixedWidth(
+            max(76, self.settings_btn.fontMetrics().horizontalAdvance(label) + 40)
+        )
+
     def refresh_icons(self):
-        self.play_btn.setIcon(_make_icon("play", 16))
+        self.play_btn.setIcon(_make_icon("play", 16, "#ffffff"))
         self.pause_btn.setIcon(_make_icon("pause", 16))
         self.stop_btn.setIcon(_make_icon("stop", 16))
         self.step_btn.setIcon(_make_icon("step", 16))
@@ -635,6 +653,7 @@ class _TransportGroup(QWidget):
         self.time_label.setText(tr("t = {t} / {end} s", t=t_str, end=end_str))
 
     def retranslate_ui(self):
+        self._label_play()
         self.play_btn.setToolTip(tr("Run") + " (F5)")
         self.pause_btn.setToolTip(tr("Pause") + " (F6)")
         self.stop_btn.setToolTip(tr("Stop") + " (F7)")

@@ -50,7 +50,8 @@ class TestStatusPillClearsAfterRun:
     def test_idle_message_is_still_displayed(self, window):
         window.toolbar.set_simulation_state(False, False)
         window.status_message.setText("Diagram opened")
-        assert window.toolbar.status_pill._label.text() == "Diagram opened"
+        assert window.status_pill._label.text() == "Diagram opened"
+        assert window.toolbar.status_pill._label.text() == "Ready"
 
 
 @pytest.mark.qt

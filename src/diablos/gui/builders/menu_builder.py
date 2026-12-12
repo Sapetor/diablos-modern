@@ -398,6 +398,13 @@ class MenuBuilder:
 
         view_menu.addSeparator()
 
+        if hasattr(win, "set_presentation_mode"):
+            action = self._action(
+                view_menu, tr("Presentation mode"), win.set_presentation_mode, "F11", checkable=True
+            )
+            action.setChecked(getattr(win, "_presentation_view", None) is not None)
+            win.presentation_action = action
+
         # Grid toggle
         if hasattr(win, "toggle_grid"):
             action = self._action(

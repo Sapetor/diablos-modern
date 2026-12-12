@@ -91,22 +91,14 @@ class StatusBarManager:
         window.status_message = QLabel()
         window.status_message.hide()
 
-        # Forward text changes to both pills. Only the *label* travels this
-        # way: the state comes from SimulationController.state_changed (via
-        # window._on_simulation_state_changed), never from the message text.
-        def _on_status_text_changed(text):
-            try:
-                window.toolbar.set_status(text)
-            except Exception:
-                logger.debug("Failed to forward status text to toolbar", exc_info=True)
-            window.status_pill.set_message(text)
-
+        # The toolbar shows simulation state. Selection and file messages
+        # belong in the status bar so they don't move the transport buttons.
         # Replace setText to propagate to the pill
         _orig_setText = window.status_message.setText
 
         def _propagating_setText(text):
             _orig_setText(text)
-            _on_status_text_changed(text)
+            window.status_pill.set_message(text)
 
         window.status_message.setText = _propagating_setText  # type: ignore[attr-defined]
 

@@ -265,23 +265,16 @@
             "srcport": 0,
             "dstblock": "scope4",
             "dstport": 0,
+            "routing_mode": "orthogonal",
+            "modified": true,
+            "auto_routed": true,
             "points": [
-                [
-                    100,
-                    220
-                ],
-                [
-                    350,
-                    220
-                ],
-                [
-                    350,
-                    200
-                ],
-                [
-                    600,
-                    200
-                ]
+                [100, 220],
+                [140, 220],
+                [140, 150],
+                [560, 150],
+                [560, 200],
+                [600, 200]
             ],
             "cptr": 0,
             "selected": false

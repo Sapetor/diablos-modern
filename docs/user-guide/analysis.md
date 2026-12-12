@@ -1,7 +1,7 @@
 # Analysis & Experiments
 
 Beyond running a diagram once, DiaBloS can *interrogate* it: linearize the closed
-loop, read its poles and margins, sweep a parameter, or run a seeded stochastic
+loop, read its poles, estimate open-loop margins, or run a seeded stochastic
 ensemble. Everything on this page re-simulates the diagram headlessly and
 restores the original block parameters afterwards, so none of it changes the
 diagram you are looking at.
@@ -34,7 +34,15 @@ Linearization and trim require a continuous-time model. A diagram with a
 sampled controller can run on the hybrid solver, but taking an ODE Jacobian
 while holding the controller output fixed would omit the sampled feedback.
 
-The setup dialog (**Linearize & Analyze**) asks for:
+Try `c01_tank_feedback`. Click **ref** in the preview to select the input,
+then **tank** to select the output. Leave the open-loop option off. This
+measures the closed-loop response from the reference to the liquid level.
+Click again to deselect a block, or use the lists below the diagram. Clear
+both lists to study the internal states alone.
+
+![Selecting the reference and tank output in the diagram](../images/linearize-picker.png)
+
+The setup dialog provides these options.
 
 - **Inputs (sources)** — which source blocks count as inputs `u`
 - **Outputs (signals)** — which signals count as outputs `y`
@@ -44,12 +52,15 @@ The setup dialog (**Linearize & Analyze**) asks for:
   margins only when the chosen input and output already describe the loop
   transfer for negative feedback. This option leaves the wiring intact.
 
-The result window is titled **Linearized System Analysis** and has five tabs:
+**Linearized System Analysis** keeps the stability verdicts and state count
+above the plots. For a SISO model, check the transfer function here before
+interpreting a response. The available tabs depend on the selected signals.
 
 | Tab | Contents |
 |---|---|
 | **Pole-Zero** | Pole-zero map in the complex plane |
 | **Bode** | Magnitude (dB) and phase (deg) against frequency (rad/s) |
+| **Nyquist** | Complex response sampled on the Bode frequency grid. The −1 marker appears for an explicit open-loop transfer. |
 | **Step** | Step response, when a SISO transfer function is available |
 | **Impulse** | Impulse response, same condition |
 | **Summary** | The text report — see below |

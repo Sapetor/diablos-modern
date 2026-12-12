@@ -167,7 +167,14 @@ class ModernStyles:
             color: @text_disabled;
             border-color: @border_primary;
         }
-        QToolButton#TransportPlay:enabled  { color: @success; }
+        QToolBar#ModernToolBar QToolButton#TransportPlay:enabled {
+            background-color: #087951;
+            border-color: #087951;
+            color: white;
+            font-weight: bold;
+        }
+        QToolBar#ModernToolBar QToolButton#TransportPlay:enabled:hover { background-color: #065e40; }
+        QToolBar#ModernToolBar QToolButton#TransportPlay:enabled:focus { border: 2px solid @border_focus; }
         QToolButton#TransportPause:enabled { color: @warning; }
         QToolButton#TransportStop:enabled  { color: @error; }
         QToolButton#TransportStep:enabled  { color: @text_secondary; }

@@ -104,7 +104,9 @@ class AnalysisController:
             than raising.
         """
         try:
-            lin = Linearizer(self.dsim)
+            # Compiling marks the engine initialized. The live canvas would
+            # interpret that as a request to start stepping the simulation.
+            lin = Linearizer(self.dsim.clone_for_analysis())
 
             operating_point = None
             trim_note = None
@@ -169,7 +171,9 @@ class AnalysisController:
             than raising.
         """
         try:
-            lin = Linearizer(self.dsim)
+            # Compiling marks the engine initialized. The live canvas would
+            # interpret that as a request to start stepping the simulation.
+            lin = Linearizer(self.dsim.clone_for_analysis())
             trim = lin.find_operating_point(input_overrides=input_overrides)
 
             y = np.atleast_1d(np.asarray(trim.get("y", []), dtype=float)).flatten()
@@ -536,7 +540,10 @@ class AnalysisController:
                 if status == "not_found_in_band":
                     return tr("no crossover detected in sweep")
                 value = result[f"{kind}_margin_{unit}"]
-                return tr("n/a") if value is None else f"{value:.4g} {suffix}"
+                if value is None:
+                    return tr("n/a")
+                frequency = result[f"{kind}_crossover"]
+                return f"{value:.4g} {suffix}" + tr(" @ {v} rad/s", v=f"{frequency:.4g}")
 
             lines.append(tr("Open-loop L(s)"))
             lines.append(

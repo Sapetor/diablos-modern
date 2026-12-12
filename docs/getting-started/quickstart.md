@@ -69,9 +69,16 @@ Save with <kbd>Ctrl</kbd>+<kbd>S</kbd>; DiaBloS writes a `.diablos` file (JSON).
   create a bend; double-click a bend handle to remove it.
 - **Click empty canvas.** The Properties panel turns into a diagram inspector
   showing the solver settings and the last runs.
-- **Analysis ▸ Linearize & Analyze…** on a closed loop gives you poles, a Bode
-  plot and stability margins without writing anything down. See
+- **Select a transfer function** to see the numerator and denominator in
+  Properties. Short expressions also appear on the block.
+- **Press F11** to fit the diagram and hide the side panels for a lecture.
+  Press it again to restore your previous view.
+- **Analysis ▸ Linearize & Analyze…** lets you select inputs and outputs
+  directly on the diagram. Use the open-loop option for margins only when
+  those signals already describe the loop transfer. See
   [Analysis & Experiments](../user-guide/analysis.md).
+
+![Tank feedback diagram in presentation mode](../images/presentation-mode.png)
 
 ## Keyboard shortcuts
 
@@ -83,6 +90,7 @@ first:
 | <kbd>F5</kbd> | Run simulation |
 | <kbd>F6</kbd> / <kbd>F7</kbd> | Pause / stop |
 | <kbd>F8</kbd> | Single step |
+| <kbd>F11</kbd> | Toggle presentation mode |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd> | Command palette |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> / <kbd>O</kbd> / <kbd>S</kbd> | New / open / save |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo |

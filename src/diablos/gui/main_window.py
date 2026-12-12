@@ -96,6 +96,7 @@ class ModernDiaBloSWindow(QMainWindow):
         self._setup_window()
         self._setup_menubar()
         self._setup_toolbar()
+        self._sync_transport()
         self._on_simulation_state_changed("idle")
         self._setup_layout()
         # Rebuild now that the canvas exists: canvas-scoped shortcuts (copy,
@@ -678,12 +679,15 @@ class ModernDiaBloSWindow(QMainWindow):
         """
         if not self._settle_unsaved_changes():
             return None
+        if getattr(self, "_presentation_view", None):
+            self.set_presentation_mode(False)
         self.reload_user_blocks(quiet=True, diagram_path=path)
         result = load(path)
         if result is None:
             # Not opened: rebuild the palette for the diagram still open.
             self.reload_user_blocks(quiet=True, ask_trust=False)
             return None
+        self._sync_transport()
         self._warn_about_missing_block_types()
         return result
 
@@ -871,6 +875,8 @@ class ModernDiaBloSWindow(QMainWindow):
 
             if hasattr(self, "variable_editor_dock"):
                 self.tabifyDockWidget(self.variable_editor_dock, self.waveform_inspector_dock)
+        else:
+            self.waveform_inspector.refresh_history()
         self.waveform_inspector_dock.show()
         self.waveform_inspector_dock.raise_()
 
@@ -1019,6 +1025,43 @@ class ModernDiaBloSWindow(QMainWindow):
     def _on_command_executed(self, command_type: str, data: dict):
         """Handle command palette command execution."""
         self.command_palette_manager.on_command_executed(command_type, data)
+
+    def set_presentation_mode(self, enabled):
+        """Maximize the diagram for a projector without changing the saved layout."""
+        previous = getattr(self, "_presentation_view", None)
+        if enabled == (previous is not None):
+            return
+        if enabled:
+            self._presentation_view = (
+                self.canvas.zoom_factor,
+                self.canvas.pan_offset,
+                self.main_splitter.sizes(),
+                self.center_splitter.sizes(),
+                self.left_panel.isHidden(),
+                self.property_panel.isHidden(),
+            )
+            self.left_panel.hide()
+            self.property_panel.hide()
+            self.toast.show_message(tr("Press F11 to restore the panels"))
+        else:
+            self._presentation_view = None
+            zoom, pan, main_sizes, center_sizes, left_hidden, right_hidden = previous
+            self.left_panel.setHidden(left_hidden)
+            self.property_panel.setHidden(right_hidden)
+            self.main_splitter.setSizes(main_sizes)
+            self.center_splitter.setSizes(center_sizes)
+            self.set_zoom(zoom)
+            self.toolbar.set_zoom_factor(zoom)
+            self.canvas.zoom_pan_manager.state.pan_offset = pan
+            self.canvas.update()
+        self.presentation_action.setChecked(enabled)
+        if enabled:
+            QTimer.singleShot(0, self._fit_presentation)
+
+    def _fit_presentation(self):
+        if getattr(self, "_presentation_view", None) and self.dsim.blocks_list:
+            self.fit_to_window()
+            self.toolbar.set_zoom_factor(self.canvas.zoom_factor)
 
     def fit_to_window(self):
         """Fit all blocks to window by auto-zooming and panning."""
@@ -1172,7 +1215,7 @@ class ModernDiaBloSWindow(QMainWindow):
                 self.status_message.setText("")
                 self.property_editor.set_block(None)
                 return
-            block_name = getattr(block, "fn_name", "Unknown")
+            block_name = getattr(block, "username", "") or getattr(block, "fn_name", "Unknown")
             logger.info(f"Block selected: {block_name}")
             self.status_message.setText(tr("Selected: {name}", name=block_name))
 
@@ -1216,6 +1259,8 @@ class ModernDiaBloSWindow(QMainWindow):
         else:
             running = state in ("running", "paused")
             self.toolbar.set_simulation_state(running, state == "paused")
+            if running:
+                self.toolbar.transport.set_method(self.dsim.solver_method)
         if state == "error":
             self.toolbar.set_error_state(message or None)
         pill = getattr(self, "status_pill", None)  # built after the toolbar
@@ -1230,6 +1275,8 @@ class ModernDiaBloSWindow(QMainWindow):
         batch run that finished between two ticks.
         """
         if ok:
+            if hasattr(self, "waveform_inspector"):
+                self.waveform_inspector.refresh_history()
             self.tuning_controller.store_sim_params(self.dsim.sim_time, self.dsim.sim_dt)
 
     def show_error(self, message):
@@ -1380,6 +1427,8 @@ class ModernDiaBloSWindow(QMainWindow):
                 elif was_running and not is_running:
                     self._on_simulation_state_changed("idle")
                     self.status_message.setText(tr("Simulation finished"))
+                    if hasattr(self, "waveform_inspector"):
+                        self.waveform_inspector.refresh_history()
                     # Arm tuning controller with sim params from completed run
                     self.tuning_controller.store_sim_params(self.dsim.sim_time, self.dsim.sim_dt)
 
@@ -1400,7 +1449,10 @@ class ModernDiaBloSWindow(QMainWindow):
         """
         if not self._settle_unsaved_changes():
             return
+        if getattr(self, "_presentation_view", None):
+            self.set_presentation_mode(False)
         self.project_manager.new_diagram()
+        self._sync_transport()
         if hasattr(self, "canvas"):
             self.canvas.clear_validation()
             self.canvas.update()
@@ -1419,9 +1471,18 @@ class ModernDiaBloSWindow(QMainWindow):
         """Stop simulation."""
         self.simulation_actions_manager.stop()
 
+    def _sync_transport(self):
+        """Show the active document's duration and integrator before the first run."""
+        self.toolbar.set_simulation_time(0.0, self.dsim.sim_time)
+        self.toolbar.transport.set_method(self.dsim.solver_method)
+
     def open_simulation_settings(self):
         """Open the Simulation-settings dialog (Simulation > Simulation Settings...)."""
-        return self.simulation_actions_manager.open_settings()
+        accepted = self.simulation_actions_manager.open_settings()
+        if accepted:
+            self.toolbar.transport.set_method(self.dsim.solver_method)
+            self.property_editor.refresh_diagram_inspector()
+        return accepted
 
     def toggle_fast_solver(self, checked):
         """Toggle fast solver mode."""

@@ -115,10 +115,11 @@ class TestLinearizationResultWindow:
         win = make_window(_sample_ok_result())
         tabs = win.findChild(QTabWidget)
         assert tabs is not None
-        assert tabs.count() == 5
+        assert tabs.count() == 6
         labels = [tabs.tabText(i) for i in range(tabs.count())]
         assert "Pole-Zero" in labels
         assert "Bode" in labels
+        assert "Nyquist" in labels
         assert "Step" in labels
         assert "Impulse" in labels
         assert "Summary" in labels
@@ -266,7 +267,7 @@ class TestTeardown:
         win.show()
         qapp.processEvents()
         plots = win.findChildren(pg.PlotWidget)
-        assert len(plots) == 5  # pole-zero, magnitude, phase, step, impulse
+        assert len(plots) == 6  # pole-zero, magnitude, phase, Nyquist, step, impulse
         win.close()
         assert all(p.plotItem is None for p in plots)
         _flush_deletes()

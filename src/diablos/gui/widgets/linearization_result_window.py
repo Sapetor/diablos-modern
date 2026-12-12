@@ -51,6 +51,7 @@ from PyQt6.QtGui import QFont
 
 from diablos.core.analysis import linearization_export
 from diablos.core.i18n import tr, tr_noop
+from diablos.gui.transfer_labels import TransferLabel, transfer_terms
 from diablos.gui.widgets.plot_teardown import close_plots, delete_on_close
 from diablos.gui.themes.theme_manager import theme_manager, TYPE
 
@@ -62,6 +63,7 @@ class LinearizationResultWindow(QWidget):
       * "Pole-Zero" -- scatter of poles (x) and zeros (o) on the complex plane.
       * "Bode"      -- stacked magnitude (dB) and phase (deg) vs log-frequency,
                        or a friendly hint when no Bode data is available.
+      * "Nyquist"   -- complex frequency response when Bode data exists.
       * "Step"      -- step response vs time (when a SISO TF is available).
       * "Impulse"   -- impulse response vs time (when a SISO TF is available).
       * "Summary"   -- read-only text: the human summary plus formatted
@@ -86,11 +88,14 @@ class LinearizationResultWindow(QWidget):
             self._build_error_view(layout)
             return
 
+        layout.addLayout(self._overview())
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
 
         self.tabs.addTab(self._build_pole_zero_tab(), tr("Pole-Zero"))
         self.tabs.addTab(self._build_bode_tab(), tr("Bode"))
+        if (self.result.get("bode") or {}).get("w"):
+            self.tabs.addTab(self._nyquist(), tr("Nyquist"))
         self.tabs.addTab(
             self._build_response_tab("step_response", tr("Step Response")),
             tr("Step"),
@@ -104,6 +109,69 @@ class LinearizationResultWindow(QWidget):
         self._build_export_bar(layout)
 
     # -------------------------------------------------------------- export bar
+    def _overview(self):
+        r = self.result
+        layout = QHBoxLayout()
+
+        def metric(title, value, color="text_primary"):
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            caption = QLabel(title)
+            caption.setStyleSheet(f"color: {theme_manager.get_color('text_secondary').name()};")
+            column.addWidget(caption)
+            label = QLabel(value)
+            label.setStyleSheet(
+                f"font-size: 16px; font-weight: bold; color: {theme_manager.get_color(color).name()};"
+            )
+            column.addWidget(label)
+            layout.addLayout(column)
+            layout.addSpacing(18)
+
+        verdict, color = {
+            "asymptotically_stable": (tr("Stable"), "success"),
+            "unstable": (tr("Unstable"), "error"),
+            "marginal": (tr("Marginal"), "warning"),
+        }.get(r.get("stability"), (tr("Inconclusive"), "text_secondary"))
+        if r.get("stability"):
+            metric(tr("Internal stability"), verdict, color)
+        if r.get("is_bibo_stable") is None and r.get("input_names"):
+            metric(tr("BIBO stability"), tr("Inconclusive"))
+        if r.get("is_bibo_stable") is not None:
+            metric(tr("BIBO stability"), tr("Stable") if r["is_bibo_stable"] else tr("Unstable"))
+        metric(tr("States"), str(r.get("n_states", 0)))
+        for key, title, suffix in (
+            ("gain_margin_db", tr("Gain margin"), " dB"),
+            ("phase_margin_deg", tr("Phase margin"), "°"),
+        ):
+            value = r.get(key)
+            if value is not None and np.isfinite(value):
+                metric(title, f"{value:.3g}{suffix}")
+        layout.addStretch()
+        terms = transfer_terms(r.get("tf_num"), r.get("tf_den"))
+        if terms and max(map(len, terms)) < 38:
+            fraction = TransferLabel(terms, self)
+            fraction.setMinimumWidth(135)
+            layout.addWidget(fraction)
+        return layout
+
+    def _nyquist(self):
+        data = self.result["bode"]
+        plot = pg.PlotWidget()
+        self._style_plot(plot, tr("Nyquist"), tr("Real"), tr("Imaginary"))
+        plot.setAspectLocked(True)
+        response = 10 ** (np.asarray(data["mag_db"]) / 20) * np.exp(
+            1j * np.radians(data["phase_deg"])
+        )
+        plot.plot(response.real, response.imag, pen=pg.mkPen("#2878da", width=2))
+        plot.plot(
+            response.real,
+            -response.imag,
+            pen=pg.mkPen("#2878da", width=1, style=Qt.PenStyle.DashLine),
+        )
+        if self.result.get("loop_transfer"):
+            plot.plot([-1.0], [0.0], symbol="+", symbolPen="#db475b", symbolSize=14)
+        return plot
+
     def _build_export_bar(self, layout):
         """Horizontal export bar (below the tabs, visible on every tab)."""
         bar = QHBoxLayout()
@@ -186,24 +254,27 @@ class LinearizationResultWindow(QWidget):
     # -------------------------------------------------------------- pole-zero
     def _build_pole_zero_tab(self):
         plot = pg.PlotWidget()
-        plot.setBackground("w")
-        plot.showGrid(x=True, y=True, alpha=0.3)
-        plot.setLabel("bottom", tr("Real"))
-        plot.setLabel("left", tr("Imaginary"))
-        plot.setTitle(tr("Pole-Zero Map"))
-        for axis in ("bottom", "left"):
-            plot.getAxis(axis).setPen("k")
-            plot.getAxis(axis).setTextPen("k")
+        self._style_plot(plot, tr("Pole-Zero Map"), tr("Real"), tr("Imaginary"))
         # Equal aspect so distances on the complex plane are not distorted.
         plot.getViewBox().setAspectLocked(True, ratio=1.0)
-        legend = plot.addLegend(offset=(10, 10))
+        plot.addLegend(
+            offset=(10, 10), labelTextColor=theme_manager.get_color("text_primary").name()
+        )
 
         poles = self._as_xy(self.result.get("poles"))
         zeros = self._as_xy(self.result.get("zeros"))
 
         # Axes through the origin.
-        plot.addItem(pg.InfiniteLine(angle=0, pen=pg.mkPen("k", width=1)))
-        plot.addItem(pg.InfiniteLine(angle=90, pen=pg.mkPen("k", width=1)))
+        plot.addItem(
+            pg.InfiniteLine(
+                angle=0, pen=pg.mkPen(theme_manager.get_color("text_secondary"), width=1)
+            )
+        )
+        plot.addItem(
+            pg.InfiniteLine(
+                angle=90, pen=pg.mkPen(theme_manager.get_color("text_secondary"), width=1)
+            )
+        )
 
         if zeros.size:
             zero_item = pg.ScatterPlotItem(
@@ -211,12 +282,11 @@ class LinearizationResultWindow(QWidget):
                 y=zeros[:, 1],
                 symbol="o",
                 size=12,
-                pen=pg.mkPen("b", width=2),
+                pen=pg.mkPen("#2878da", width=2),
                 brush=None,
                 name=tr("Zeros"),
             )
             plot.addItem(zero_item)
-            legend.addItem(zero_item, tr("Zeros"))
 
         if poles.size:
             pole_item = pg.ScatterPlotItem(
@@ -224,12 +294,11 @@ class LinearizationResultWindow(QWidget):
                 y=poles[:, 1],
                 symbol="x",
                 size=14,
-                pen=pg.mkPen("r", width=2),
+                pen=pg.mkPen("#dc455b", width=2),
                 brush=pg.mkBrush("r"),
                 name=tr("Poles"),
             )
             plot.addItem(pole_item)
-            legend.addItem(pole_item, tr("Poles"))
 
         if not poles.size and not zeros.size:
             container = QWidget()
@@ -269,17 +338,24 @@ class LinearizationResultWindow(QWidget):
         )
         mag_plot.setLogMode(x=True, y=False)
         if w.size and mag_db.size:
-            mag_plot.plot(w, mag_db, pen=pg.mkPen("b", width=2))
+            mag_plot.plot(w, mag_db, pen=pg.mkPen("#2878da", width=2))
 
         phase_plot = pg.PlotWidget()
         self._style_plot(phase_plot, tr("Phase (deg)"), tr("Frequency (rad/s)"), tr("Phase (deg)"))
         phase_plot.setLogMode(x=True, y=False)
         if w.size and phase_deg.size:
-            phase_plot.plot(w, phase_deg, pen=pg.mkPen("r", width=2))
+            phase_plot.plot(w, phase_deg, pen=pg.mkPen("#dc455b", width=2))
 
         # Share the x-axis so panning/zooming stays aligned across the pair.
         phase_plot.setXLink(mag_plot)
 
+        for key, plot, color in (
+            ("phase_crossover", phase_plot, "#dc455b"),
+            ("gain_crossover", mag_plot, "#2878da"),
+        ):
+            freq = self.result.get(key)
+            if freq and freq > 0:
+                plot.addLine(x=np.log10(freq), pen=pg.mkPen(color, style=Qt.PenStyle.DashLine))
         box.addWidget(mag_plot)
         box.addWidget(phase_plot)
         return container
@@ -309,7 +385,7 @@ class LinearizationResultWindow(QWidget):
         plot = pg.PlotWidget()
         self._style_plot(plot, title, tr("Time (s)"), tr("Output"))
         if t.size and y.size:
-            plot.plot(t, y, pen=pg.mkPen("b", width=2))
+            plot.plot(t, y, pen=pg.mkPen("#2878da", width=2))
         box.addWidget(plot)
         return container
 
@@ -333,11 +409,11 @@ class LinearizationResultWindow(QWidget):
             lines.append("")
 
         n_states = r.get("n_states")
-        if n_states is not None:
+        if n_states is not None and not (summary and r.get("stability")):
             lines.append(tr("States: {n}", n=n_states))
         state_names = r.get("state_names") or []
         if state_names:
-            lines.append("  " + ", ".join(map(str, state_names)))
+            lines.append(tr("State names: {names}", names=", ".join(map(str, state_names))))
         input_names = r.get("input_names") or []
         if input_names:
             lines.append(tr("Inputs:  {names}", names=", ".join(map(str, input_names))))
@@ -354,85 +430,88 @@ class LinearizationResultWindow(QWidget):
                 lines.append(block)
                 lines.append("")
 
-        # Stability / poles.
-        is_stable = r.get("is_stable")
-        if is_stable is not None and not r.get("stability"):
-            lines.append(tr("Stable: {value}", value=tr("yes") if is_stable else tr("no")))
+        # The controller already includes these in its summary. Fall back
+        # to individual fields for legacy callers that have no full report.
+        if not (summary and r.get("stability")):
+            # Stability / poles.
+            is_stable = r.get("is_stable")
+            if is_stable is not None and not r.get("stability"):
+                lines.append(tr("Stable: {value}", value=tr("yes") if is_stable else tr("no")))
 
-        tcs = r.get("time_constants") or []
-        if tcs:
-            lines.append(
-                tr(
-                    "Time constants: {values}",
-                    values=", ".join(f"{float(t):.4g}" for t in tcs),
-                )
-            )
-
-        modes = r.get("oscillatory_modes") or []
-        if modes:
-            lines.append(tr("Oscillatory modes:"))
-            for m in modes:
-                wn = m.get("omega_n")
-                zeta = m.get("zeta")
-                period = m.get("period")
+            tcs = r.get("time_constants") or []
+            if tcs:
                 lines.append(
-                    "  "
-                    + ", ".join(
-                        part
-                        for part in (
-                            f"wn={float(wn):.4g}" if wn is not None else None,
-                            f"zeta={float(zeta):.4g}" if zeta is not None else None,
-                            f"T={float(period):.4g}" if period is not None else None,
-                        )
-                        if part is not None
+                    tr(
+                        "Time constants: {values}",
+                        values=", ".join(f"{float(t):.4g}" for t in tcs),
                     )
                 )
 
-        # Stability margins.
-        margin_lines = []
-        gm = r.get("gain_margin_db")
-        if gm is not None:
-            gco = r.get("gain_crossover")
-            suffix = tr(" @ {v} rad/s", v="{:.4g}".format(gco)) if gco is not None else ""
-            margin_lines.append(
-                "  " + tr("Gain margin:  {v} dB{suffix}", v="{:.4g}".format(gm), suffix=suffix)
-            )
-        pm = r.get("phase_margin_deg")
-        if pm is not None:
-            pco = r.get("phase_crossover")
-            suffix = tr(" @ {v} rad/s", v="{:.4g}".format(pco)) if pco is not None else ""
-            margin_lines.append(
-                "  " + tr("Phase margin: {v} deg{suffix}", v="{:.4g}".format(pm), suffix=suffix)
-            )
-        if margin_lines:
-            lines.append("")
-            lines.append(tr("Stability margins:"))
-            lines.extend(margin_lines)
+            modes = r.get("oscillatory_modes") or []
+            if modes:
+                lines.append(tr("Oscillatory modes:"))
+                for m in modes:
+                    wn = m.get("omega_n")
+                    zeta = m.get("zeta")
+                    period = m.get("period")
+                    lines.append(
+                        "  "
+                        + ", ".join(
+                            part
+                            for part in (
+                                f"wn={float(wn):.4g}" if wn is not None else None,
+                                f"zeta={float(zeta):.4g}" if zeta is not None else None,
+                                f"T={float(period):.4g}" if period is not None else None,
+                            )
+                            if part is not None
+                        )
+                    )
 
-        # Transfer function.
-        num = r.get("tf_num")
-        den = r.get("tf_den")
-        if num is not None and den is not None:
-            lines.append("")
-            lines.append(tr("Transfer function:"))
-            lines.append("  num: " + self._format_coeffs(num))
-            lines.append("  den: " + self._format_coeffs(den))
+            # Stability margins.
+            margin_lines = []
+            gm = r.get("gain_margin_db")
+            if gm is not None:
+                gco = r.get("gain_crossover")
+                suffix = tr(" @ {v} rad/s", v="{:.4g}".format(gco)) if gco is not None else ""
+                margin_lines.append(
+                    "  " + tr("Gain margin:  {v} dB{suffix}", v="{:.4g}".format(gm), suffix=suffix)
+                )
+            pm = r.get("phase_margin_deg")
+            if pm is not None:
+                pco = r.get("phase_crossover")
+                suffix = tr(" @ {v} rad/s", v="{:.4g}".format(pco)) if pco is not None else ""
+                margin_lines.append(
+                    "  " + tr("Phase margin: {v} deg{suffix}", v="{:.4g}".format(pm), suffix=suffix)
+                )
+            if margin_lines:
+                lines.append("")
+                lines.append(tr("Stability margins:"))
+                lines.extend(margin_lines)
 
-        # Controllability / observability.
-        co_lines = []
-        ctrl = r.get("controllable")
-        if ctrl is not None:
-            co_lines.append(
-                "  " + tr("Controllable: {value}", value=tr("yes") if ctrl else tr("no"))
-            )
-        obs = r.get("observable")
-        if obs is not None:
-            co_lines.append(
-                "  " + tr("Observable:   {value}", value=tr("yes") if obs else tr("no"))
-            )
-        if co_lines:
-            lines.append("")
-            lines.extend(co_lines)
+            # Transfer function.
+            num = r.get("tf_num")
+            den = r.get("tf_den")
+            if num is not None and den is not None:
+                lines.append("")
+                lines.append(tr("Transfer function:"))
+                lines.append("  num: " + self._format_coeffs(num))
+                lines.append("  den: " + self._format_coeffs(den))
+
+            # Controllability / observability.
+            co_lines = []
+            ctrl = r.get("controllable")
+            if ctrl is not None:
+                co_lines.append(
+                    "  " + tr("Controllable: {value}", value=tr("yes") if ctrl else tr("no"))
+                )
+            obs = r.get("observable")
+            if obs is not None:
+                co_lines.append(
+                    "  " + tr("Observable:   {value}", value=tr("yes") if obs else tr("no"))
+                )
+            if co_lines:
+                lines.append("")
+                lines.extend(co_lines)
 
         # Operating point.
         op = r.get("operating_point") or {}
@@ -461,14 +540,15 @@ class LinearizationResultWindow(QWidget):
 
     @staticmethod
     def _style_plot(plot, title, xlabel, ylabel):
-        plot.setBackground("w")
-        plot.showGrid(x=True, y=True, alpha=0.3)
-        plot.setTitle(title)
-        plot.setLabel("bottom", xlabel)
-        plot.setLabel("left", ylabel)
-        for axis in ("bottom", "left"):
-            plot.getAxis(axis).setPen("k")
-            plot.getAxis(axis).setTextPen("k")
+        ink = theme_manager.get_color("text_primary").name()
+        plot.setBackground(theme_manager.get_color("canvas_background"))
+        plot.showGrid(x=True, y=True, alpha=0.18)
+        plot.setTitle(title, color=ink)
+        for axis, label in (("bottom", xlabel), ("left", ylabel)):
+            plot.setLabel(axis, label, color=ink)
+            plot.getAxis(axis).enableAutoSIPrefix(False)
+            plot.getAxis(axis).setPen(theme_manager.get_color("text_secondary"))
+            plot.getAxis(axis).setTextPen(ink)
 
     @staticmethod
     def _format_scalar(val):

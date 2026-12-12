@@ -4,6 +4,12 @@ All notable changes to DiaBloS will be documented in this file.
 
 ## [Unreleased]
 
+### Interface
+- The toolbar shows the loaded diagram's duration and solver. F11 fits the diagram for presentation and restores the previous view on exit.
+- Short transfer functions appear on blocks. New wires route around intervening blocks when a direct curve would cross them.
+- Pick signals on the diagram, inspect stability above the plots and view the sampled Nyquist response. Linearization and trim leave the live simulation idle.
+- Rename runs and compare step responses in the Waveform Inspector. Plots and CSV export now preserve each trace's timestamps across different sample rates.
+
 ### Fixed
 - Linearization distinguishes internal and selected I/O stability. Defective imaginary-axis poles are unstable, and state-only analysis also works through `DSim.linearize()`.
 - Linearize & Analyze reports margins only for an explicitly selected SISO loop transfer. Multiple crossovers, wrapped phase, missing crossings and discrete frequency units are handled consistently.
