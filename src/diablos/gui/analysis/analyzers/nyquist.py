@@ -1,6 +1,5 @@
 import logging
 import numpy as np
-import scipy.signal as signal
 from PyQt6.QtCore import Qt
 import pyqtgraph as pg
 from .base_analyzer import BaseAnalyzer
@@ -30,26 +29,13 @@ class NyquistAnalyzer(ErrorReportingMixin, BaseAnalyzer):
             num, den, dt = model
 
             # Calculation
-            # Create discrete or continuous system
-            # Auto-range the frequency sweep from the system poles/zeros so
-            # both fast and slow dynamics land on screen, instead of a fixed
-            # np.logspace(-3, 3) window.
             w = self._auto_frequency_range(num, den, dt=dt, n_points=1000)
-            if dt > 0:
-                sys = signal.TransferFunction(num, den, dt=dt)
-                # Discrete systems require dfreqresp; the module-level freqresp
-                # only supports continuous-time systems and raises otherwise.
-                w, H = signal.dfreqresp(sys, w=w)
-            else:
-                sys = signal.TransferFunction(num, den)
-                w, H = signal.freqresp(sys, w=w)
-
-            real = H.real
-            imag = H.imag
+            H = self._frequency_response(num, den, dt, w)
+            real, imag = H.real, H.imag
 
             # Stability margins, computed from the same frequency response.
             mag_db = 20.0 * np.log10(np.abs(H))
-            phase_deg = np.degrees(np.unwrap(np.angle(H)))
+            phase_deg = np.degrees(np.angle(H))
             margins = self._compute_stability_margins(w, mag_db, phase_deg)
 
             # Plotting
@@ -57,7 +43,9 @@ class NyquistAnalyzer(ErrorReportingMixin, BaseAnalyzer):
 
             plot_window = QWidget()
             t = tr("Nyquist Plot: {name}", name=sys_block.name)
-            plot_widget = self._setup_plot_widget(plot_window, t)
+            plot_widget = self._setup_plot_widget(
+                plot_window, t + " — " + tr("Margins assume an open loop")
+            )
 
             plot_widget.setLabel("left", tr("Imaginary"), color="#000000")
             plot_widget.setLabel("bottom", tr("Real"), color="#000000")

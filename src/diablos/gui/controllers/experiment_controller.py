@@ -130,6 +130,7 @@ class ExperimentController:
             input_blocks=sel.get("input_blocks") or None,
             output_blocks=sel.get("output_blocks") or None,
             find_trim=sel.get("find_trim", False),
+            loop_transfer=sel.get("loop_transfer", False),
         )
 
         from diablos.gui.widgets.linearization_result_window import LinearizationResultWindow

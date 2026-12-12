@@ -11,7 +11,7 @@ Four tools live on the **Analysis** menu. Four more are right-click actions on
 
 | What you want | Where it is |
 |---|---|
-| Poles, zeros, Bode, margins of the whole loop | **Analysis ▸ Linearize & Analyze…** |
+| Poles, zeros, Bode and optional open-loop margins | **Analysis ▸ Linearize & Analyze…** |
 | An equilibrium to linearize about | **Analysis ▸ Find Operating Point (Trim)…** |
 | A response family or metric heatmap over parameters | **Analysis ▸ Parameter Sweep…** |
 | A stochastic ensemble with percentile bands | **Analysis ▸ Monte Carlo…** |
@@ -40,6 +40,9 @@ The setup dialog (**Linearize & Analyze**) asks for:
 - **Outputs (signals)** — which signals count as outputs `y`
 - **Find operating point (trim) first** — solve for the equilibrium and
   linearize there instead of at the current state
+- **Treat selected SISO transfer as open-loop L(s)** — enable gain and phase
+  margins only when the chosen input and output already describe the loop
+  transfer for negative feedback. This option leaves the wiring intact.
 
 The result window is titled **Linearized System Analysis** and has five tabs:
 
@@ -51,11 +54,28 @@ The result window is titled **Linearized System Analysis** and has five tabs:
 | **Impulse** | Impulse response, same condition |
 | **Summary** | The text report — see below |
 
-The **Summary** tab reports the state/input/output counts and names, whether the
-system is stable, its time constants and oscillatory modes, the gain and phase
-margins with their crossover frequencies, the transfer function, whether the
-system is controllable and observable, and the operating point it linearized
-about.
+The **Summary** tab lists the operating point, states, inputs, outputs,
+time constants, oscillatory modes, controllability and observability. It
+reports two kinds of stability for the continuous linearization.
+
+- **Internal stability** concerns the unforced state. A single integrator
+  is marginally stable. A double integrator is unstable because an initial
+  velocity can make position grow without bound. Repeated imaginary-axis
+  poles are allowed for marginal stability only when they are semisimple.
+- **BIBO stability** concerns the selected input and output with zero
+  initial state. A single integrator fails this test. An unstable state
+  can also be hidden from a particular input or output. Numerically
+  ambiguous cases can give an inconclusive result.
+
+For example, select the open loop `L(s) = 10/(s+1)²` and enable margins.
+The phase margin is about 36.87° at 3 rad/s. With unity feedback connected,
+the reference-to-output response is `T(s) = 10/(s²+2s+11)`. Leave the
+option off when plotting that response.
+
+Margins are estimates from the frequency sweep. With multiple isolated
+crossovers, the summary shows the signed margin closest to zero in dB or
+degrees. A missing crossover in the sampled band gives no numerical margin.
+A continuous interval of crossings is reported as non-isolated.
 
 ### Getting the model out
 
@@ -91,6 +111,8 @@ block you want, right-click it, and choose the generate action:
 | `Nyquist` | Generate Nyquist plot | `Nyquist Plot: <name>` |
 | `RootLocus` | Generate root-locus plot | `Root Locus: <name>` |
 
+The Bode and Nyquist block annotations assume the connected transfer is the
+open loop. Discrete plots use rad/s up to the Nyquist frequency `π/dt`.
 No simulation run is needed. For the frequency response of a *closed loop with
 nonlinearities in it*, use **Linearize & Analyze…** instead.
 

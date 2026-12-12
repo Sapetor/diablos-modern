@@ -64,6 +64,10 @@ class LinearizeDialog(QDialog):
         self.output_list = QListWidget()
         self.trim_checkbox = QCheckBox(tr("Find operating point (trim) first"))
 
+        self.loop_checkbox = QCheckBox(tr("Treat selected SISO transfer as open-loop L(s)"))
+        self.loop_checkbox.setToolTip(
+            tr("Use only for an already open loop. This does not disconnect feedback.")
+        )
         self._setup_ui()
         self._populate()
 
@@ -101,6 +105,7 @@ class LinearizeDialog(QDialog):
         layout.addLayout(lists_layout)
 
         layout.addWidget(self.trim_checkbox)
+        layout.addWidget(self.loop_checkbox)
 
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -179,6 +184,7 @@ class LinearizeDialog(QDialog):
             "input_blocks": self._selected_names(self.input_list),
             "output_blocks": self._selected_names(self.output_list),
             "find_trim": bool(self.trim_checkbox.isChecked()),
+            **({"loop_transfer": True} if self.loop_checkbox.isChecked() else {}),
         }
 
     @staticmethod

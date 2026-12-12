@@ -114,6 +114,18 @@ lin = sim.linearize(inputs=["u"], outputs=["x"],
 lin["A"], lin["B"], lin["C"], lin["D"]             # [[0.]], [[3.]], [[1.]], [[0.]]
 ```
 
+The linearization reports `stability` as `asymptotically_stable`, `marginal`,
+`unstable` or `inconclusive`. The boolean `is_stable` means asymptotic
+stability. With selected inputs and outputs, `is_bibo_stable` tests the
+reachable, observable dynamics. It is `None` for an inconclusive test or
+without an I/O selection. With multiple input channels, use the state-space
+matrices directly. The single-input `transfer_function` field is then `None`.
+
+Monte Carlo and sweep targets must name existing blocks and parameters.
+Use qualified names such as `Subsystem1/k` inside subsystems. Invalid
+targets, nonfinite or reversed uniform bounds, nonfinite sweep values and
+two axes targeting the same parameter raise `ValueError` before the first run.
+
 Monte Carlo gives every block with a `seed` parameter its own per-run seed, so
 the same `seed` reproduces the ensemble; `samplers={("k", "gain"): (1.0, 3.0)}`
 also draws a parameter per run. Both runners restore the diagram's parameters

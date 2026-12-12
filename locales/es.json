@@ -1495,5 +1495,20 @@
   "✓ Updated {count} variables: {names}": "✓ Se actualizaron {count} variables: {names}",
   "✓ no issues detected": "✓ no se detectaron problemas",
   "✓ on": "✓ activado",
-  "✗ UNSTABLE": "✗ INESTABLE"
+  "✗ UNSTABLE": "✗ INESTABLE",
+  "Margins assume an open loop": "Los márgenes suponen un lazo abierto",
+  "Loop margins require one input and one output channel.": "Los márgenes requieren un canal de entrada y uno de salida.",
+  "MARGINALLY STABLE (semisimple imaginary-axis poles)": "MARGINALMENTE ESTABLE (polos semisimples en el eje imaginario)",
+  "INCONCLUSIVE (near the stability boundary)": "NO CONCLUYENTE (cerca del límite de estabilidad)",
+  "UNSTABLE (right-half-plane or defective imaginary-axis pole)": "INESTABLE (polo en el semiplano derecho o polo defectivo en el eje imaginario)",
+  "Internal stability: {verdict}": "Estabilidad interna: {verdict}",
+  "inconclusive": "no concluyente",
+  "BIBO stable for selected I/O: {answer}": "Estabilidad BIBO para las entradas y salidas seleccionadas: {answer}",
+  "non-isolated crossover": "cruce no aislado",
+  "no crossover detected in sweep": "sin cruce detectado en el barrido",
+  "Open-loop L(s)": "Lazo abierto L(s)",
+  "Margins require an explicitly selected open-loop transfer L(s).": "Los márgenes requieren seleccionar explícitamente una transferencia de lazo abierto L(s).",
+  "Treat selected SISO transfer as open-loop L(s)": "Usar la transferencia SISO seleccionada como lazo abierto L(s)",
+  "Use only for an already open loop. This does not disconnect feedback.": "Usar solo si el lazo ya está abierto. Esta opción no desconecta la realimentación.",
+  "Choose different parameters for the two sweep axes.": "Elija parámetros distintos para los dos ejes del barrido."
 }

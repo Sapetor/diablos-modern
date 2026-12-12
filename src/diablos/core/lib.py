@@ -1939,7 +1939,9 @@ class DSim:
                 - n_states: Number of states
                 - state_names: List of state variable names
                 - eigenvalues: System eigenvalues
-                - is_stable: Whether system is stable
+                - stability: Internal stability classification
+                - is_stable: Whether the system is asymptotically stable
+                - is_bibo_stable: I/O stability, or None if unknown
                 - is_controllable: Whether system is controllable
                 - is_observable: Whether system is observable
         """
@@ -1950,22 +1952,19 @@ class DSim:
         # Create linearizer
         linearizer = Linearizer(dsim=self)
 
-        # Get root context
-        root_blocks, root_lines = self.get_root_context()
-
         # Linearize
         result = linearizer.linearize_at_point(
             operating_point=operating_point, input_blocks=input_blocks, output_blocks=output_blocks
         )
 
         if result is not None:
-            # Add controllability/observability
-            A, B, C = result["A"], result["B"], result["C"]
-            result["is_controllable"] = linearizer.is_controllable(A, B)
-            result["is_observable"] = linearizer.is_observable(A, C)
+            # Preserve the legacy field names. An A-only analysis has no
+            # selected input or output to test.
+            result["is_controllable"] = result.get("controllable")
+            result["is_observable"] = result.get("observable")
 
             logger.info(f"System linearized: {result['n_states']} states")
-            logger.info(f"Stable: {result['is_stable']}")
+            logger.info("Internal stability: %s", result["stability"])
             logger.info(f"Controllable: {result['is_controllable']}")
             logger.info(f"Observable: {result['is_observable']}")
 

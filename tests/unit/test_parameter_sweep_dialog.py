@@ -162,3 +162,20 @@ class TestParameterSweepDialogNested:
         assert f"{sub.name}/{inner.name}" in data
         # Top-level blocks stay reachable from inside the subsystem.
         assert _name_of(dsim, "Constant") in data
+
+
+@pytest.mark.unit
+def test_dialog_rejects_duplicate_axes(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    dialog = ParameterSweepDialog(_const_gain_scope(tmp_path, "duplicate.diablos"))
+    dialog.mode_combo.setCurrentIndex(1)
+    dialog._y["block"].setCurrentIndex(dialog._x["block"].currentIndex())
+    dialog._y["param"].setCurrentIndex(dialog._x["param"].currentIndex())
+    dialog.accept()
+    assert warnings and not dialog.result()
+    dialog._y["block"].setCurrentIndex(1 - dialog._x["block"].currentIndex())
+    dialog.accept()
+    assert dialog.result()

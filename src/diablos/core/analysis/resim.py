@@ -148,3 +148,14 @@ def harvest_scope_signals(dsim):
                 label = b.name if n_channels == 1 else f"{b.name}[{j}]"
             put(label, arr[:, j])
     return {"timeline": np.asarray(timeline, dtype=float), "signals": signals}
+
+
+def validate_target(blocks_by_name, block, param):
+    """Resolve a qualified experiment target before running any simulations."""
+    if not isinstance(block, str) or block not in blocks_by_name:
+        raise ValueError(f"No block named {block!r}")
+    obj = blocks_by_name[block]
+    params = getattr(obj, "params", None)
+    if not isinstance(param, str) or not isinstance(params, dict) or param not in params:
+        raise ValueError(f"Block {block!r} has no parameter {param!r}")
+    return obj

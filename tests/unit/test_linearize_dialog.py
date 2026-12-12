@@ -147,3 +147,5 @@ class TestLinearizeDialog:
         assert sel["input_blocks"] == [const_name]
         assert sel["output_blocks"] == [integ_name]
         assert sel["find_trim"] is True
+        dlg.loop_checkbox.setChecked(True)
+        assert dlg.get_selection()["loop_transfer"] is True

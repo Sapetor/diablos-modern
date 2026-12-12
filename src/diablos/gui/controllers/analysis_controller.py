@@ -16,6 +16,8 @@ Result-dict contract (see also the results window which consumes EXACTLY this):
       "state_names": [str], "input_names": [str], "output_names": [str],
       "A": [[float]], "B": [[float]]|[], "C": [[float]]|[], "D": [[float]]|[],
       "poles": [[re,im], ...], "zeros": [[re,im], ...],
+      "stability": str|None, "is_bibo_stable": bool|None, "loop_transfer": bool,
+      "gain_margin_status": str|None, "phase_margin_status": str|None,
       "is_stable": bool, "time_constants": [float],
       "oscillatory_modes": [{"omega_n","zeta","period"}],
       "gain_margin_db": float|None, "phase_margin_deg": float|None,
@@ -56,6 +58,11 @@ def _empty_result(error=""):
         "poles": [],
         "zeros": [],
         "is_stable": False,
+        "stability": None,
+        "is_bibo_stable": None,
+        "loop_transfer": False,
+        "gain_margin_status": None,
+        "phase_margin_status": None,
         "time_constants": [],
         "oscillatory_modes": [],
         "gain_margin_db": None,
@@ -82,12 +89,13 @@ class AnalysisController:
 
     # ------------------------------------------------------------------ public
 
-    def analyze(self, input_blocks=None, output_blocks=None, find_trim=False):
+    def analyze(self, input_blocks=None, output_blocks=None, find_trim=False, loop_transfer=False):
         """Linearize ``self.dsim`` and return the shared result-dict contract.
 
         Args:
             input_blocks: optional list of source-block names treated as inputs.
             output_blocks: optional list of block names whose signal is output.
+            loop_transfer: caller confirms the selected SISO path is L(s).
             find_trim: if True, solve for an equilibrium first and linearize there.
 
         Returns:
@@ -120,7 +128,7 @@ class AnalysisController:
             if lin_res is None:
                 return _empty_result(tr("Diagram has no continuous states; nothing to linearize."))
 
-            return self._assemble(lin_res, trim_note=trim_note)
+            return self._assemble(lin_res, trim_note=trim_note, loop_transfer=loop_transfer)
 
         except ValueError as exc:
             # Uncompilable diagram / unknown I/O block: expected, surfaced cleanly.
@@ -233,7 +241,7 @@ class AnalysisController:
         lines.append(tr("States: {count}", count=len(result["states"])))
         return "\n".join(lines)
 
-    def _assemble(self, lin_res, trim_note=None):
+    def _assemble(self, lin_res, trim_note=None, loop_transfer=False):
         """Convert a Linearizer result into the shared result-dict contract."""
         A = np.atleast_2d(np.asarray(lin_res["A"], dtype=float))
         n_states = int(lin_res.get("n_states", A.shape[0]))
@@ -252,6 +260,9 @@ class AnalysisController:
         result["state_names"] = list(lin_res.get("state_names", []))
         result["A"] = A.tolist()
         result["poles"] = poles
+        result["stability"] = lin_res.get("stability")
+        result["is_bibo_stable"] = self._opt_bool(lin_res.get("is_bibo_stable"))
+        result["loop_transfer"] = loop_transfer
         result["is_stable"] = bool(lin_res.get("is_stable", False))
         result["time_constants"] = [float(t) for t in lin_res.get("time_constants", [])]
         result["oscillatory_modes"] = [
@@ -280,20 +291,31 @@ class AnalysisController:
             tf_num = tf.get("num")
             tf_den = tf.get("den")
 
-        # A SISO transfer function enables zeros, Bode and margins.
-        if self._is_siso_tf(tf_num, tf_den):
+        # ss2tf defaults to the first input even for a multi-input model.
+        siso = (
+            has_io
+            and np.shape(result["B"])[1] == 1
+            and len(result["C"]) == 1
+            and self._is_siso_tf(tf_num, tf_den)
+        )
+        if loop_transfer and not siso:
+            raise ValueError(tr("Loop margins require one input and one output channel."))
+        if siso:
             num = np.atleast_1d(np.asarray(tf_num, dtype=float)).flatten()
             den = np.atleast_1d(np.asarray(tf_den, dtype=float)).flatten()
             result["tf_num"] = num.tolist()
             result["tf_den"] = den.tolist()
             result["zeros"] = self._tf_zeros(num)
-            bode, margins = self._bode_and_margins(num, den)
+            bode, margins = self._bode_and_margins(num, den, loop_transfer)
             result["bode"] = bode
             if margins is not None:
-                result["gain_margin_db"] = margins.get("gain_margin_db")
-                result["phase_margin_deg"] = margins.get("phase_margin_deg")
-                result["gain_crossover"] = margins.get("gain_crossover_w")
-                result["phase_crossover"] = margins.get("phase_crossover_w")
+                for kind, unit in (("gain", "db"), ("phase", "deg")):
+                    status = f"{kind}_margin_status"
+                    result[status] = margins[status]
+                    if margins[status] == "found":
+                        key = f"{kind}_margin_{unit}"
+                        result[key] = margins[key]
+                        result[f"{kind}_crossover"] = margins[f"{kind}_crossover_w"]
             step, impulse = self._step_impulse(num, den)
             result["step_response"] = step
             result["impulse_response"] = impulse
@@ -354,7 +376,7 @@ class AnalysisController:
         return [[float(np.real(r)), float(np.imag(r))] for r in roots]
 
     @staticmethod
-    def _bode_and_margins(num, den):
+    def _bode_and_margins(num, den, loop_transfer=False):
         """Compute a continuous Bode response and gain/phase margins.
 
         Reuses BaseAnalyzer's static helpers for the frequency grid and the
@@ -369,12 +391,16 @@ class AnalysisController:
         try:
             w = BaseAnalyzer._auto_frequency_range(num, den)
             tf = signal.TransferFunction(num, den)
-            w, mag_db, phase_deg = tf.bode(w=w)
-            # Keep only finite samples so plotting / margins stay clean.
+            w, response = tf.freqresp(w=w)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                mag_db = 20.0 * np.log10(np.abs(response))
+            phase_deg = np.degrees(np.angle(response))
+            # Preserve gaps for crossover detection. Filter only the plot data.
+            samples = w, mag_db, phase_deg
             finite = np.isfinite(w) & np.isfinite(mag_db) & np.isfinite(phase_deg)
             w = np.asarray(w)[finite]
             mag_db = np.asarray(mag_db)[finite]
-            phase_deg = np.asarray(phase_deg)[finite]
+            phase_deg = np.degrees(np.unwrap(np.angle(response[finite])))
         except Exception:
             logger.warning("Bode computation failed", exc_info=True)
             return None, None
@@ -385,8 +411,10 @@ class AnalysisController:
             "phase_deg": [float(v) for v in phase_deg],
         }
 
+        if not loop_transfer:
+            return bode, None
         try:
-            margins = BaseAnalyzer._compute_stability_margins(w, mag_db, phase_deg)
+            margins = BaseAnalyzer._compute_stability_margins(*samples)
         except Exception:
             logger.warning("Stability-margin computation failed", exc_info=True)
             margins = None
@@ -438,14 +466,19 @@ class AnalysisController:
 
         lines.append(tr("States: {count}", count=result["n_states"]))
 
-        # Stability verdict.
         if result["is_stable"]:
             verdict = tr("STABLE (all poles in the open left-half plane)")
         elif lin_res.get("is_marginally_stable"):
-            verdict = tr("MARGINALLY STABLE (poles on the imaginary axis)")
+            verdict = tr("MARGINALLY STABLE (semisimple imaginary-axis poles)")
+        elif result["stability"] == "inconclusive":
+            verdict = tr("INCONCLUSIVE (near the stability boundary)")
         else:
-            verdict = tr("UNSTABLE (at least one pole in the right-half plane)")
-        lines.append(tr("Stability: {verdict}", verdict=verdict))
+            verdict = tr("UNSTABLE (right-half-plane or defective imaginary-axis pole)")
+        lines.append(tr("Internal stability: {verdict}", verdict=verdict))
+        if result["B"]:
+            bibo = result["is_bibo_stable"]
+            answer = tr("inconclusive") if bibo is None else (tr("yes") if bibo else tr("no"))
+            lines.append(tr("BIBO stable for selected I/O: {answer}", answer=answer))
 
         dom = lin_res.get("dominant_pole")
         if dom is not None:
@@ -494,18 +527,27 @@ class AnalysisController:
                 )
             )
 
-        gm = result["gain_margin_db"]
-        pm = result["phase_margin_deg"]
-        if gm is not None or pm is not None:
-            gm_s = "inf" if gm == float("inf") else (tr("n/a") if gm is None else f"{gm:.4g} dB")
-            pm_s = "inf" if pm == float("inf") else (tr("n/a") if pm is None else f"{pm:.4g} deg")
+        if result["loop_transfer"]:
+
+            def display_margin(kind, unit, suffix):
+                status = result[f"{kind}_margin_status"]
+                if status == "nonisolated":
+                    return tr("non-isolated crossover")
+                if status == "not_found_in_band":
+                    return tr("no crossover detected in sweep")
+                value = result[f"{kind}_margin_{unit}"]
+                return tr("n/a") if value is None else f"{value:.4g} {suffix}"
+
+            lines.append(tr("Open-loop L(s)"))
             lines.append(
                 tr(
                     "Gain margin: {gain_margin}, Phase margin: {phase_margin}",
-                    gain_margin=gm_s,
-                    phase_margin=pm_s,
+                    gain_margin=display_margin("gain", "db", "dB"),
+                    phase_margin=display_margin("phase", "deg", "deg"),
                 )
             )
+        elif result["tf_num"] is not None:
+            lines.append(tr("Margins require an explicitly selected open-loop transfer L(s)."))
 
         return "\n".join(lines)
 

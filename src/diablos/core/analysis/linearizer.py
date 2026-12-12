@@ -12,6 +12,7 @@ import logging
 import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 
+from diablos.core.analysis.stability import bibo_stability, internal_stability
 from diablos.core.engine.compile_cache import workspace_fingerprint
 
 logger = logging.getLogger(__name__)
@@ -343,10 +344,14 @@ class Linearizer:
                     ],
                 }
             )
-            num, den = self.compute_transfer_function(A, B, C, D)
-            result["transfer_function"] = {"num": num, "den": den}
+            # ss2tf otherwise silently selects just the first input.
+            result["transfer_function"] = None
+            if B.shape[1] == 1:
+                num, den = self.compute_transfer_function(A, B, C, D)
+                result["transfer_function"] = {"num": num, "den": den}
             result["controllable"] = self.is_controllable(A, B)
             result["observable"] = self.is_observable(A, C)
+            result["is_bibo_stable"] = bibo_stability(A, B, C, result["stability"])
 
         return result
 
@@ -400,9 +405,7 @@ class Linearizer:
         # Real parts
         real_parts = np.real(eigenvalues)
 
-        # Stability
-        is_stable = np.all(real_parts < 0)
-        is_marginally_stable = np.all(real_parts <= 0) and not is_stable
+        stability = internal_stability(A, eigenvalues)
 
         # Dominant pole
         dominant_idx = np.argmax(real_parts)
@@ -435,8 +438,10 @@ class Linearizer:
 
         return {
             "eigenvalues": eigenvalues,
-            "is_stable": is_stable,
-            "is_marginally_stable": is_marginally_stable,
+            "stability": stability,
+            "is_stable": stability == "asymptotically_stable",
+            "is_marginally_stable": stability == "marginal",
+            "is_bibo_stable": None,
             "dominant_pole": dominant_pole,
             "time_constants": time_constants,
             "oscillatory_modes": oscillatory_modes,

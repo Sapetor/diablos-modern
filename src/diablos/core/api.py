@@ -335,9 +335,9 @@ class Diagram:
     ) -> Dict[str, Any]:
         """Linearize the compiled diagram by finite differences.
 
-        Always returns ``A`` (plus ``eigenvalues``, ``stable``, ``state_names``);
+        Always returns ``A`` (plus ``eigenvalues``, ``stability``, ``is_stable``, ``state_names``);
         with ``inputs`` (source-block names) and ``outputs`` (block names) also
-        ``B``, ``C``, ``D`` and ``transfer_function``. Raises ValueError when
+        ``B``, ``C``, ``D``, ``is_bibo_stable`` and a single-input ``transfer_function``. Raises ValueError when
         the diagram does not compile or has no continuous states.
         """
         res = self._linearizer().linearize_at_point(

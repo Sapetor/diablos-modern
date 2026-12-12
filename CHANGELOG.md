@@ -5,6 +5,9 @@ All notable changes to DiaBloS will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Linearization distinguishes internal and selected I/O stability. Defective imaginary-axis poles are unstable, and state-only analysis also works through `DSim.linearize()`.
+- Linearize & Analyze reports margins only for an explicitly selected SISO loop transfer. Multiple crossovers, wrapped phase, missing crossings and discrete frequency units are handled consistently.
+- Monte Carlo and parameter sweeps reject unknown targets and invalid numerical ranges before running. A two-dimensional sweep requires two distinct parameters.
 - A discrete controller after a zero-order hold now responds on the correct sample in feedback loops. This fixes an unintended extra period of delay in v1.1.0.
 - The interpreter holds a clocked source's initial output until the first scheduled update. This prevents early or missed draws when the simulation step is shorter than the sample period.
 

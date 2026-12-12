@@ -101,3 +101,42 @@ class TestBodeMargins:
         assert m["gain_crossover_w"] is None
         assert m["phase_margin_deg"] == float("inf")
         assert m["phase_crossover_w"] is None
+
+    def test_wrapped_phase_multiple_crossovers_and_final_endpoint(self):
+        m = BaseAnalyzer._compute_stability_margins(
+            [1, 2, 4, 8, 16], [0, -12, -8, -2, 0], [-90, -170, 170, -170, -178]
+        )
+        assert m["phase_margin_deg"] == pytest.approx(2.0)
+        assert m["phase_crossover_w"] == 16
+        assert m["gain_margin_db"] == pytest.approx(5.0)
+        assert m["gain_crossover_w"] == pytest.approx(np.sqrt(32))
+        assert len(m["gain_margin_crossings"]) == 2
+        assert len(m["phase_margin_crossings"]) == 2
+
+    def test_odd_multiples_and_negative_phase_margin(self):
+        m = BaseAnalyzer._compute_stability_margins(
+            [1, 2, 4, 8, 16], [10, 8, 7, 1, -1], [-180, -310, -440, -540, -560]
+        )
+        assert m["gain_margin_db"] == pytest.approx(-1.0)
+        assert m["phase_margin_deg"] == pytest.approx(-10.0)
+
+    def test_double_integrator_has_no_isolated_phase_crossing(self):
+        m = BaseAnalyzer._compute_stability_margins(
+            [0.01, 1.0, 100.0], [80.0, 0.0, -80.0], [-180.0] * 3
+        )
+        assert m["gain_margin_status"] == "nonisolated"
+        assert m["gain_crossover_w"] is None
+        assert m["phase_margin_deg"] == pytest.approx(0.0)
+
+    def test_no_interpolation_across_nonfinite_samples(self):
+        m = BaseAnalyzer._compute_stability_margins(
+            [1, 2, 3, 4, 5], [1, 1, np.nan, -1, -1], [-170, -170, -180, -190, -190]
+        )
+        assert m["gain_margin_status"] == m["phase_margin_status"] == "not_found_in_band"
+
+    def test_discrete_one_sample_delay_uses_rad_per_second(self):
+        dt = 0.01
+        w = BaseAnalyzer._auto_frequency_range([1.0], [1.0, 0.0], dt=dt)
+        assert w[-1] == pytest.approx(np.pi / dt)
+        h = BaseAnalyzer._frequency_response([1.0], [1.0, 0.0], dt, w)
+        np.testing.assert_allclose(h, np.exp(-1j * w * dt), atol=1e-12)

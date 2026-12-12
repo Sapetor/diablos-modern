@@ -28,6 +28,7 @@ from diablos.core.analysis.resim import (
     harvest_scope_signals,
     iter_blocks_qualified,
     root_blocks_of,
+    validate_target,
 )
 from diablos.core.analysis.parallel import run_indexed
 from diablos.core.analysis.streaming import EnsembleAccumulator, reduce_run
@@ -112,7 +113,7 @@ class MonteCarloRunner:
         dsim = self.dsim
         sim_time = float(sim_time if sim_time is not None else getattr(dsim, "sim_time", 1.0))
         sim_dt = float(sim_dt if sim_dt is not None else getattr(dsim, "sim_dt", 0.01))
-        samplers = samplers or {}
+        samplers = dict(samplers or {})
         n_runs = int(n_runs)
 
         # Every block, including those nested in Subsystems, keyed by its
@@ -130,8 +131,6 @@ class MonteCarloRunner:
             if samplers:
                 prng = np.random.default_rng(derive_seed(master_seed, i, "__params__"))
                 for (bn, pn), spec in samplers.items():
-                    if bn not in blocks_by_name:
-                        continue
                     out[(bn, pn)] = (
                         spec(prng) if callable(spec) else float(prng.uniform(spec[0], spec[1]))
                     )
@@ -141,10 +140,27 @@ class MonteCarloRunner:
         original = {}
         for qn in seed_blocks:
             original[(qn, "seed")] = blocks_by_name[qn].params.get("seed")
-        for bn, pn in samplers:
-            b = blocks_by_name.get(bn)
-            if b is not None:
-                original[(bn, pn)] = b.params.get(pn)
+        for key, spec in samplers.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                raise ValueError("Sampler keys must be (block, parameter) pairs")
+            bn, pn = key
+            b = validate_target(blocks_by_name, bn, pn)
+            if not callable(spec):
+                try:
+                    bounds = np.asarray(spec, dtype=float)
+                    valid = (
+                        bounds.shape == (2,)
+                        and np.isfinite(bounds).all()
+                        and bounds[0] <= bounds[1]
+                    )
+                except (TypeError, ValueError):
+                    valid = False
+                if not valid:
+                    raise ValueError(
+                        f"Expected finite (low, high) bounds with low <= high for {key!r}"
+                    )
+                samplers[key] = bounds
+            original[key] = b.params[pn]
 
         acc = EnsembleAccumulator(n_runs, keep_traces=keep_traces)
         try:

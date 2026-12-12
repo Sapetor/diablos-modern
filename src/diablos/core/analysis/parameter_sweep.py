@@ -41,7 +41,7 @@ import logging
 import numpy as np
 
 from diablos.core.analysis.parallel import run_indexed
-from diablos.core.analysis.resim import iter_blocks_qualified, root_blocks_of
+from diablos.core.analysis.resim import iter_blocks_qualified, root_blocks_of, validate_target
 from diablos.core.analysis.streaming import SweepAccumulator
 
 logger = logging.getLogger(__name__)
@@ -100,14 +100,14 @@ class ParameterSweepRunner:
         original = {}
         for ax in axes:
             bn, pn = ax.get("block"), ax.get("param")
-            b = blocks_by_name.get(bn)
-            if b is None:
-                raise ValueError(f"No block named {bn!r}")
-            if not isinstance(getattr(b, "params", None), dict) or pn not in b.params:
-                raise ValueError(f"Block {bn!r} has no parameter {pn!r}")
+            b = validate_target(blocks_by_name, bn, pn)
+            if (bn, pn) in original:
+                raise ValueError(f"Duplicate sweep axis for ({bn}, {pn})")
             values = np.asarray(ax.get("values"), dtype=float).ravel()
             if values.size == 0:
                 raise ValueError(f"Axis ({bn}, {pn}) has no values")
+            if not np.isfinite(values).all():
+                raise ValueError(f"Axis ({bn}, {pn}) requires finite values")
             resolved.append((b, bn, pn, values))
             original[(bn, pn)] = b.params.get(pn)
 

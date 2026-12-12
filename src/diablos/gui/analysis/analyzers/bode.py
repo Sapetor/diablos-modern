@@ -1,6 +1,5 @@
 import logging
 import numpy as np
-import scipy.signal as signal
 from PyQt6.QtCore import Qt
 import pyqtgraph as pg
 from diablos.core.i18n import tr, tr_noop
@@ -31,21 +30,13 @@ class BodeAnalyzer(ErrorReportingMixin, BaseAnalyzer):
         try:
             num, den, dt = model
 
-            # Create discrete or continuous system
-            if dt > 0:
-                sys = signal.TransferFunction(num, den, dt=dt)
-            else:
-                sys = signal.TransferFunction(num, den)
-
-            # Auto-range the frequency sweep from the system poles/zeros so
-            # both fast and slow dynamics land on screen, instead of a fixed
-            # np.logspace(-2, 2) window.
-            w = self._auto_frequency_range(num, den, dt=dt, n_points=500)
-
-            w, mag, phase = sys.bode(w=w)
+            w = self._auto_frequency_range(num, den, dt=dt, n_points=1000)
+            response = self._frequency_response(num, den, dt, w)
+            mag = 20.0 * np.log10(np.abs(response))
+            phase = np.degrees(np.unwrap(np.angle(response)))
 
             # Stability margins computed from the magnitude/phase arrays.
-            margins = self._compute_stability_margins(w, mag, phase)
+            margins = self._compute_stability_margins(w, mag, np.degrees(np.angle(response)))
 
             from PyQt6.QtWidgets import QWidget  # Lazy import
 
@@ -53,7 +44,9 @@ class BodeAnalyzer(ErrorReportingMixin, BaseAnalyzer):
 
             if phase_only:
                 title = tr("Bode Phase Plot: {name}", name=sys_block.name)
-                plot_widget = self._setup_plot_widget(plot_window, title)
+                plot_widget = self._setup_plot_widget(
+                    plot_window, title + " — " + tr("Margins assume an open loop")
+                )
                 plot_widget.setLabel("left", tr("Phase"), units="deg", color="#000000")
                 plot_widget.setLabel("bottom", tr("Frequency"), units="rad/s", color="#000000")
                 plot_widget.setLogMode(x=True, y=False)
@@ -75,12 +68,14 @@ class BodeAnalyzer(ErrorReportingMixin, BaseAnalyzer):
                     pm_text = pg.TextItem(
                         tr("PM = {pm:.1f} deg @ {w:.3g} rad/s", pm=pm, w=pcw), color="g"
                     )
-                    pm_text.setPos(np.log10(pcw), -180)
+                    pm_text.setPos(np.log10(pcw), np.interp(np.log10(pcw), np.log10(w), phase))
                     plot_widget.addItem(pm_text)
 
             else:  # Magnitude
                 title = tr("Bode Magnitude Plot: {name}", name=sys_block.name)
-                plot_widget = self._setup_plot_widget(plot_window, title)
+                plot_widget = self._setup_plot_widget(
+                    plot_window, title + " — " + tr("Margins assume an open loop")
+                )
                 plot_widget.setLabel("left", tr("Magnitude"), units="dB", color="#000000")
                 plot_widget.setLabel("bottom", tr("Frequency"), units="rad/s", color="#000000")
                 plot_widget.setLogMode(x=True, y=False)
@@ -108,7 +103,9 @@ class BodeAnalyzer(ErrorReportingMixin, BaseAnalyzer):
                 if dt > 0:
                     nyquist_freq = np.pi / dt
                     line = pg.InfiniteLine(
-                        pos=nyquist_freq, angle=90, pen=pg.mkPen("r", style=Qt.PenStyle.DashLine)
+                        pos=np.log10(nyquist_freq),
+                        angle=90,
+                        pen=pg.mkPen("r", style=Qt.PenStyle.DashLine),
                     )
                     # We can't easily add text to InfiniteLine in some pg versions, use standard TextItem if needed?
                     # Simpler: Just the line

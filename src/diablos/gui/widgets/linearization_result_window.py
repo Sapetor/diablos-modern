@@ -14,6 +14,8 @@ Result-dict contract (see the feature spec)::
       "state_names": [str], "input_names": [str], "output_names": [str],
       "A": [[float]], "B": [[float]]|[], "C": [[float]]|[], "D": [[float]]|[],
       "poles": [[re,im], ...], "zeros": [[re,im], ...],
+      "stability": str|None, "is_bibo_stable": bool|None, "loop_transfer": bool,
+      "gain_margin_status": str|None, "phase_margin_status": str|None,
       "is_stable": bool, "time_constants": [float],
       "oscillatory_modes": [{"omega_n","zeta","period"}],
       "gain_margin_db": float|None, "phase_margin_deg": float|None,
@@ -354,7 +356,7 @@ class LinearizationResultWindow(QWidget):
 
         # Stability / poles.
         is_stable = r.get("is_stable")
-        if is_stable is not None:
+        if is_stable is not None and not r.get("stability"):
             lines.append(tr("Stable: {value}", value=tr("yes") if is_stable else tr("no")))
 
         tcs = r.get("time_constants") or []

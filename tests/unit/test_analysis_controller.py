@@ -276,3 +276,48 @@ class TestFindTrim:
         res = AnalysisController(dsim).find_trim()
         assert res["ok"] is False
         assert isinstance(res["error"], str) and res["error"].strip()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("closed", [True, False])
+def test_loop_margins_require_explicit_open_loop(qapp, closed):
+    from diablos.api import from_builder
+
+    b = DiagramBuilder(sim_time=2.0, sim_dt=0.02)
+    ref = b.add_block("Step", 0, 0, name="r", params={"value": 1.0, "delay": 0.0})
+    g = b.add_block(
+        "TranFn", 230, 0, name="g", params={"numerator": [10.0], "denominator": [1.0, 2.0, 1.0]}
+    )
+    if closed:
+        e = b.add_block("Sum", 120, 0, name="e", params={"sign": "+-"})
+        b.connect(ref, 0, e, 0)
+        b.connect(g, 0, e, 1)
+        b.connect(e, 0, g, 0)
+    else:
+        b.connect(ref, 0, g, 0)
+    scope = b.add_block("Scope", 340, 0, name="s", params={"labels": "y"})
+    b.connect(g, 0, scope, 0)
+    controller = AnalysisController(from_builder(b).dsim)
+    result = controller.analyze(["r"], ["g"])
+    assert result["ok"], result["error"]
+    assert result["is_bibo_stable"] is True
+    assert result["tf_den"] == pytest.approx([1.0, 2.0, 11.0 if closed else 1.0])
+    assert result["bode"] and result["phase_margin_deg"] is None
+    assert result["gain_margin_db"] is None
+    if not closed:
+        loop = controller.analyze(["r"], ["g"], loop_transfer=True)
+        assert loop["phase_margin_deg"] == pytest.approx(36.8699, abs=0.01)
+        assert loop["phase_crossover"] == pytest.approx(3.0, abs=0.001)
+        assert loop["gain_margin_db"] is None
+        assert loop["gain_margin_status"] == "not_found_in_band"
+
+
+@pytest.mark.unit
+def test_controller_does_not_treat_miso_as_siso():
+    controller = AnalysisController(None)
+    model = dict(
+        A=[[-1]], B=[[1, 1]], C=[[1]], D=[[0, 0]], transfer_function={"num": [1], "den": [1, 1]}
+    )
+    assert controller._assemble(model)["bode"] is None
+    with pytest.raises(ValueError, match="one input"):
+        controller._assemble(model, loop_transfer=True)

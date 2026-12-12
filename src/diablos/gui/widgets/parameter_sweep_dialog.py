@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QDoubleSpinBox,
     QDialogButtonBox,
+    QMessageBox,
 )
 
 from diablos.core.analysis.resim import iter_blocks_qualified, root_blocks_of
@@ -241,6 +242,18 @@ class ParameterSweepDialog(QDialog):
                 int(ax["points"].value()),
             ),
         }
+
+    def accept(self):
+        if self.mode_combo.currentIndex() == 1:
+            x, y = self._axis_selection(self._x), self._axis_selection(self._y)
+            if (x["block"], x["param"]) == (y["block"], y["param"]):
+                QMessageBox.warning(
+                    self,
+                    tr("Parameter Sweep"),
+                    tr("Choose different parameters for the two sweep axes."),
+                )
+                return
+        super().accept()
 
     def get_selection(self) -> dict:
         """Return the configured sweep (see module docstring)."""

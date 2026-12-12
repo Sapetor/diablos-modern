@@ -287,3 +287,57 @@ def test_cold_start_without_a_qapplication():
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert proc.stdout.split()[-5:] == ["compiled", "True", "None", "None", "0.3935"]
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize(
+    "target, message",
+    [
+        (("missing", "gain"), "No block named"),
+        (("k", "gian"), "has no parameter"),
+        ("kg", "Sampler keys"),
+    ],
+)
+def test_monte_carlo_validates_before_sampling(workers, target, message):
+    sim = from_builder(_ramp())
+    with pytest.raises(ValueError, match=message):
+        sim.monte_carlo(
+            3,
+            seed=1,
+            workers=workers,
+            samplers={("k", "gain"): lambda rng: pytest.fail("premature sampling"), target: (1, 2)},
+        )
+
+
+@pytest.mark.parametrize("bounds", [(2, 1), (0, np.nan), (1,)])
+def test_monte_carlo_rejects_invalid_bounds(bounds):
+    with pytest.raises(ValueError, match="bounds"):
+        from_builder(_ramp()).monte_carlo(2, seed=1, samplers={("k", "gain"): bounds})
+
+
+def test_sweep_validates_grid():
+    sim = from_builder(_ramp())
+    axis = {"block": "k", "param": "gain", "values": [1, 2]}
+    with pytest.raises(ValueError, match="Duplicate sweep axis"):
+        sim.sweep([axis, dict(axis, values=[3, 4])])
+    with pytest.raises(ValueError, match="finite values"):
+        sim.sweep([dict(axis, values=[np.nan])])
+
+
+def test_double_integrator_stability_with_and_without_io():
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    u = b.add_block("Step", 0, 0, name="u", params={"value": 1.0, "delay": 0.0})
+    g = b.add_block(
+        "TranFn", 150, 0, name="g", params={"numerator": [1.0], "denominator": [1.0, 0.0, 0.0]}
+    )
+    y = b.add_block("Scope", 300, 0, name="y", params={"labels": "y"})
+    b.connect(u, 0, g, 0)
+    b.connect(g, 0, y, 0)
+    sim = from_builder(b)
+    autonomous = sim.dsim.linearize()
+    assert autonomous["stability"] == "unstable"
+    assert autonomous["is_controllable"] is autonomous["is_observable"] is None
+    io = sim.dsim.linearize(input_blocks=["u"], output_blocks=["g"])
+    assert io["stability"] == "unstable"
+    assert io["is_bibo_stable"] is False
+    assert io["is_controllable"] and io["is_observable"]
