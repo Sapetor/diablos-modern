@@ -845,6 +845,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#compare-step-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare step responses
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#field-visualizations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2394,6 +2405,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#compare-step-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare step responses
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#field-visualizations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2614,9 +2636,11 @@
 <p>DiaBloS validates the diagram first (unconnected required ports, duplicate
 inputs, tag problems, algebraic loops) and autosaves before it runs.</p>
 <h2 id="simulation-configuration">Simulation Configuration<a class="headerlink" href="#simulation-configuration" title="Permanent link">&para;</a></h2>
-<p>Every run opens the <strong>Simulation Configuration</strong> dialog, pre-filled from the
-diagram's stored settings. The values you confirm are saved into the <code>.diablos</code>
-file, so a diagram carries its own solver setup.</p>
+<p>The toolbar shows the current solver and end time. Click the solver or press
+<kbd>Ctrl</kbd>+<kbd>E</kbd> to open <strong>Simulation Configuration</strong>. A new
+diagram asks you to confirm its settings on the first run. Subsequent runs
+reuse the settings unless you select <strong>Ask before every run</strong>. Saving the
+diagram also saves its solver settings.</p>
 <h3 id="solver-configuration">Solver Configuration<a class="headerlink" href="#solver-configuration" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -2874,11 +2898,26 @@ compiled set or that a discontinuity is being hunted.</p>
 <p>Scope blocks show time-series data. Multiple inputs appear as separate traces,
 the mouse wheel zooms and dragging pans. The previous run's traces are drawn
 dimmed and dashed behind the live ones for comparison.</p>
-<p><strong>Show Plots</strong> (Simulation menu) opens the Waveform Inspector: the last runs,
-toggleable traces, a time slider, CSV export of the selected traces, and
-optional on-disk persistence of the run history.</p>
-<p>Scope windows can also export a publication figure — serif matplotlib output to
-PDF, PNG at 300 dpi, or SVG.</p>
+<p>Scope windows can export a publication figure to PDF, PNG at 300 dpi, or SVG.</p>
+<h3 id="compare-step-responses">Compare step responses<a class="headerlink" href="#compare-step-responses" title="Permanent link">&para;</a></h3>
+<p>Open <strong>Simulation ▸ Show Plots</strong> to see recent runs in the Waveform Inspector.
+New runs appear as they finish. Double-click a run to rename it, then select
+the runs and traces you want to compare.</p>
+<ol>
+<li>Open <code>c01_tank_feedback</code>. Set the reference delay to 0 and the duration to 5 s.</li>
+<li>Run with <code>Kp</code> equal to 1, 4 and 12. Select only the tank level in each run.</li>
+<li>Click <strong>Compare steps</strong> and set <strong>Target</strong> to 8. Only the highest gain
+   reaches and stays within the 2% band during these five seconds.</li>
+</ol>
+<p><img alt="Tank output and measured step metrics for three gains" src="../../images/compare-steps.png" /></p>
+<p>The calculation assumes the step starts at the first sample. Overshoot and
+the 2% band use the change from the initial value to the target. Settling
+time starts at the first sample and ends when all remaining samples are in
+the band. A dash means the trace did not settle or the metric is undefined.
+<strong>End error</strong> is the target minus the last sample. A longer run can change it.</p>
+<p><strong>Export CSV</strong> writes the selected traces. Traces sampled at the same times
+share a time column. Otherwise each trace has its own time and value columns.
+Enable <strong>Persist history</strong> to keep the runs on disk.</p>
 <h3 id="field-visualizations">Field visualizations<a class="headerlink" href="#field-visualizations" title="Permanent link">&para;</a></h3>
 <p>For PDE blocks:</p>
 <ul>
