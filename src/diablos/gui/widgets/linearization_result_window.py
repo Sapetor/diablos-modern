@@ -88,7 +88,14 @@ class LinearizationResultWindow(QWidget):
             self._build_error_view(layout)
             return
 
-        layout.addLayout(self._overview())
+        overview = QWidget(self)
+        overview.setObjectName("analysisOverview")
+        overview.setStyleSheet(
+            f"#analysisOverview {{ background: {theme_manager.get_color('canvas_background').name()}; border-radius: 6px; }}"
+            f"#analysisOverview QLabel {{ color: {theme_manager.get_color('text_primary').name()}; }}"
+        )
+        overview.setLayout(self._overview())
+        layout.addWidget(overview)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
 
@@ -125,7 +132,7 @@ class LinearizationResultWindow(QWidget):
             )
             column.addWidget(label)
             layout.addLayout(column)
-            layout.addSpacing(18)
+            layout.addSpacing(9)
 
         verdict, color = {
             "asymptotically_stable": (tr("Stable"), "success"),
@@ -138,6 +145,10 @@ class LinearizationResultWindow(QWidget):
             metric(tr("BIBO stability"), tr("Inconclusive"))
         if r.get("is_bibo_stable") is not None:
             metric(tr("BIBO stability"), tr("Stable") if r["is_bibo_stable"] else tr("Unstable"))
+        if r.get("loop_break"):
+            metric(tr("Open loop"), r["loop_break"][0])
+        if r.get("sample_time"):
+            metric("Ts", f"{r['sample_time']:.5g} s")
         metric(tr("States"), str(r.get("n_states", 0)))
         for key, title, suffix in (
             ("gain_margin_db", tr("Gain margin"), " dB"),
@@ -147,10 +158,12 @@ class LinearizationResultWindow(QWidget):
             if value is not None and np.isfinite(value):
                 metric(title, f"{value:.3g}{suffix}")
         layout.addStretch()
-        terms = transfer_terms(r.get("tf_num"), r.get("tf_den"))
+        terms = transfer_terms(
+            r.get("tf_num"), r.get("tf_den"), "z" if r.get("sample_time") else "s"
+        )
         if terms and max(map(len, terms)) < 38:
             fraction = TransferLabel(terms, self)
-            fraction.setMinimumWidth(135)
+            fraction.setMinimumWidth(215 if r.get("sample_time") else 135)
             layout.addWidget(fraction)
         return layout
 
@@ -261,6 +274,11 @@ class LinearizationResultWindow(QWidget):
             offset=(10, 10), labelTextColor=theme_manager.get_color("text_primary").name()
         )
 
+        if self.result.get("sample_time"):
+            angle = np.linspace(0, 2 * np.pi, 361)
+            plot.plot(
+                np.cos(angle), np.sin(angle), pen=pg.mkPen("#8793a4", style=Qt.PenStyle.DashLine)
+            )
         poles = self._as_xy(self.result.get("poles"))
         zeros = self._as_xy(self.result.get("zeros"))
 
@@ -385,7 +403,12 @@ class LinearizationResultWindow(QWidget):
         plot = pg.PlotWidget()
         self._style_plot(plot, title, tr("Time (s)"), tr("Output"))
         if t.size and y.size:
-            plot.plot(t, y, pen=pg.mkPen("#2878da", width=2))
+            plot.plot(
+                t,
+                y,
+                pen=pg.mkPen("#2878da", width=2),
+                stepMode="right" if self.result.get("sample_time") else None,
+            )
         box.addWidget(plot)
         return container
 

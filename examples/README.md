@@ -163,6 +163,13 @@ each nonlinearity does to a smooth input: clipping at ±1, a flat spot through
 zero, a two-valued switch that depends on the direction of travel, and a slope
 limit that turns the sine into a triangle.
 
+### [`live_controls.diablos`](live_controls.diablos)
+
+Click the solver in the toolbar. Enable **Run in real-time** and **Enable
+Dynamic Plotting**, then press **F5**. Drag the slider to change the command.
+Click the manual switch to select the knob and drag it vertically. Compare
+the command with the response of the plant `1/(s+1)` after one second.
+
 ---
 
 ## Discrete and multi-rate

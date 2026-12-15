@@ -41,6 +41,17 @@ python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diab
 diablos
 ```
 
+### Preview on `main`
+
+For these features, use the [development checkout](#development) or replace
+`@v1.2.0` with `@main` in the install command.
+
+- **Measure stability margins without rewiring.** Open [the digital PI loop](examples/discrete_pi_zoh.diablos), choose **Analysis → Linearize & Analyze**, then **Open feedback for margins**. At a 0.1 s sample period, expect about **37.1°** of phase margin. Switch back to **Analyze as wired** to inspect the closed-loop poles.
+- **Compare delayed steps.** The inspector measures settling from the command, even when the reference changes between recorded samples. Check the detected time in **Step at (s)**.
+- **Drive a plant in class.** Open [Live controls](examples/live_controls.diablos), enable **Run in real-time** and **Enable Dynamic Plotting**, then press **F5**. Move the slider, click the switch and drag the knob up or down. Watch how the output follows the command.
+
+![Two adjustable setpoints routed through a manual switch to a first-order plant and a scope](docs/images/examples/live_controls.png)
+
 ## Try the tank experiment
 
 **Can a proportional controller bring the water level all the way to 8?**
@@ -70,7 +81,7 @@ positive $K_p$. With $K_p=1$, the unit step approaches $1/1.2$.
 A reference of 8 therefore gives a limiting level of $8/1.2$, or about **6.67**.
 
 The comparison table reports the error at the **last recorded sample**.
-It measures settling from the first sample, which is why this experiment sets the delay to zero.
+Version 1.2.0 measures settling from the first sample. A zero delay gives the same comparison on both versions.
 
 </details>
 
@@ -155,7 +166,7 @@ Standalone Python export supports a [subset of blocks](docs/user-guide/running-s
 |---|---|
 | [Build a model](docs/getting-started/quickstart.md) | Connect blocks, route wires around obstacles, group subsystems and save reusable blocks to your library. |
 | [Choose a solver](docs/user-guide/running-simulations.md) | Simulate continuous and sampled dynamics, detect zero crossings and inspect solver diagnostics. The compiled SciPy solver falls back to the fixed-step interpreter for unsupported blocks. |
-| [Analyze a controller](docs/user-guide/analysis.md) | Find an operating point, linearize a continuous-time model and inspect poles, Bode and Nyquist plots. Select an open-loop transfer explicitly for gain and phase margins. |
+| [Analyze a controller](docs/user-guide/analysis.md) | Find an operating point, linearize a continuous-time model and inspect poles, Bode and Nyquist plots. On `main`, also open a feedback return for margins or analyze a single-rate sampled model. |
 | [Compare designs](docs/user-guide/analysis.md) | Sweep one or two parameters, tune gains live or run seeded Monte Carlo experiments with percentile bands. |
 | [Share results](docs/user-guide/running-simulations.md#viewing-results) | Export traces to CSV, diagrams to SVG or TikZ, and publication figures to PDF. |
 

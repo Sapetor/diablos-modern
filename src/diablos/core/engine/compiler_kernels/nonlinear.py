@@ -94,6 +94,17 @@ def events_deadband(ctx):
     return specs
 
 
+@kernel("Manualswitch")
+def build_manual_switch(ctx):
+    index = int(bool(ctx.params.get("second", False)))
+    source = ctx.input_sources[index] if index < len(ctx.input_sources) else None
+
+    def select(t, y, dy_vec, signals):
+        signals[ctx.b_name] = signals.get(source, 0.0)
+
+    return select
+
+
 @kernel("Switch")
 def build_switch(ctx):
     b_name = ctx.b_name

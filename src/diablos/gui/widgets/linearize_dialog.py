@@ -23,6 +23,7 @@ import logging
 
 from PyQt6.QtWidgets import (
     QDialog,
+    QComboBox,
     QVBoxLayout,
     QHBoxLayout,
     QLabel,
@@ -146,8 +147,23 @@ class LinearizeDialog(QDialog):
         self.loop_checkbox.setToolTip(
             tr("Use only for an already open loop. This does not disconnect feedback.")
         )
+        from diablos.core.analysis.feedback import feedback_candidates
+        from diablos.core.engine.compiler_kernels.discrete import is_sampled_block
+
+        self.feedback = QComboBox()
+        self.feedback.addItem(tr("Analyze as wired"))
+        if not getattr(dsim, "navigation_stack", None):
+            for (junction, port), source in feedback_candidates(
+                dsim.blocks_list, getattr(dsim, "line_list", []) or []
+            ).items():
+                self.feedback.addItem(
+                    tr("Open feedback for margins") + f" · {source} → {junction} [{port + 1}]",
+                    (junction, port),
+                )
+        self.sampled = QCheckBox(tr("Sampled-data model (one common clock)"))
+        self.sampled.setChecked(any(is_sampled_block(b) for b in dsim.blocks_list))
         # The native macOS indicator can disappear against custom dialog backgrounds.
-        for option in (self.trim_checkbox, self.loop_checkbox):
+        for option in (self.trim_checkbox, self.loop_checkbox, self.sampled):
             option.setStyleSheet("""
                 QCheckBox::indicator { width: 12px; height: 12px; border: 1px solid #8793a4; border-radius: 3px; }
                 QCheckBox::indicator:checked { background: #2471da; border: 2px solid #84b0fe; }
@@ -155,6 +171,8 @@ class LinearizeDialog(QDialog):
             """)
         self._setup_ui()
         self._populate()
+        self.sampled.toggled.connect(self._sync_selection)
+        self.feedback.currentIndexChanged.connect(self._sync_selection)
         for listing in (self.input_list, self.output_list):
             listing.itemSelectionChanged.connect(self._sync_selection)
         self._sync_selection()
@@ -162,12 +180,26 @@ class LinearizeDialog(QDialog):
     def _sync_selection(self):
         inputs = self.input_list.selectedItems()
         outputs = self.output_list.selectedItems()
-        paired = bool(inputs) == bool(outputs)
+        opened = self.feedback.currentData() is not None
+        for listing in (self.input_list, self.output_list, self.picker):
+            if listing is not None:
+                listing.setEnabled(not opened)
+        self.loop_checkbox.setText(
+            tr("Treat selected SISO transfer as open-loop L(z)")
+            if self.sampled.isChecked()
+            else tr("Treat selected SISO transfer as open-loop L(s)")
+        )
+        self.trim_checkbox.setEnabled(not self.sampled.isChecked())
+        if not self.trim_checkbox.isEnabled():
+            self.trim_checkbox.setChecked(False)
+        paired = opened or bool(inputs) == bool(outputs)
         self.button_box.button(QDialogButtonBox.StandardButton.Ok).setEnabled(paired)
-        self.loop_checkbox.setEnabled(len(inputs) == len(outputs) == 1)
+        self.loop_checkbox.setEnabled(not opened and len(inputs) == len(outputs) == 1)
         if not self.loop_checkbox.isEnabled():
             self.loop_checkbox.setChecked(False)
-        if not paired:
+        if opened:
+            hint = tr("The selected return defines both signals. Diagram wiring stays unchanged.")
+        elif not paired:
             hint = tr("Choose both input and output signals, or clear both lists.")
         elif not inputs:
             hint = tr("States only")
@@ -238,6 +270,9 @@ class LinearizeDialog(QDialog):
         self.selection_label.setStyleSheet("font-weight: bold; padding: 4px;")
         layout.addWidget(self.selection_label)
 
+        if self.feedback.count() > 1:
+            layout.addWidget(self.feedback)
+        layout.addWidget(self.sampled)
         layout.addWidget(self.trim_checkbox)
         layout.addWidget(self.loop_checkbox)
 
@@ -320,6 +355,8 @@ class LinearizeDialog(QDialog):
             "input_blocks": self._selected_names(self.input_list),
             "output_blocks": self._selected_names(self.output_list),
             "find_trim": bool(self.trim_checkbox.isChecked()),
+            **({"sampled": True} if self.sampled.isChecked() else {}),
+            **({"loop_break": self.feedback.currentData()} if self.feedback.currentData() else {}),
             **({"loop_transfer": True} if self.loop_checkbox.isChecked() else {}),
         }
 

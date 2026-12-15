@@ -27,6 +27,21 @@ BLOCK_DEFAULTS = {
     "Step": {"category": "Sources", "color": "#90EE90", "b_type": 0, "in_ports": 0, "out_ports": 1},
     "Sine": {"category": "Sources", "color": "#90EE90", "b_type": 0, "in_ports": 0, "out_ports": 1},
     "Ramp": {"category": "Sources", "color": "#90EE90", "b_type": 0, "in_ports": 0, "out_ports": 1},
+    "Slider": {
+        "category": "Sources",
+        "color": "#90EE90",
+        "b_type": 0,
+        "in_ports": 0,
+        "out_ports": 1,
+    },
+    "Knob": {"category": "Sources", "color": "#90EE90", "b_type": 0, "in_ports": 0, "out_ports": 1},
+    "ManualSwitch": {
+        "category": "Routing",
+        "color": "#FFA500",
+        "b_type": 2,
+        "in_ports": 2,
+        "out_ports": 1,
+    },
     "Constant": {
         "category": "Sources",
         "color": "#90EE90",

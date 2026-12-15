@@ -11,9 +11,10 @@ Everything below is still open, verified against the code where cheaply
 checkable (2026-10-02 pass noted per item).
 
 ### Parked feature ideas (idea review, September 2026)
-- [ ] **Interactive source blocks** — Slider/Knob source and Manual Switch
-  adjustable on the canvas during a run. (confirmed absent 2026-10-02; only a
-  static `src/diablos/blocks/switch.py` exists)
+- [x] **Interactive source blocks** (2026-12-15) — Slider, Knob and Manual
+  Switch on the canvas in real-time runs. See `examples/live_controls.diablos`.
+- [x] **Analysis workflow** (2026-12-15) — open a feedback return for margins,
+  linearize one common sample period and detect delayed step commands.
 - [x] **PathSim benchmark** (2026-10-10) — `docs/BENCHMARK_PATHSIM.md`,
   harness in `scripts/benchmarks/pathsim/` (separate venv, pathsim 0.27.0).
 - [x] **Algebraic loops are solved, not rejected** (2026-10-10, `95f83ff`):

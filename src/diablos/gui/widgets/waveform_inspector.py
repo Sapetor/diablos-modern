@@ -27,8 +27,31 @@ from PyQt6.QtCore import Qt
 from diablos.core.i18n import tr as _tr
 
 
-def step_metrics(time, values, target):
-    """Observed step metrics from the first sample, using a 2% target band.
+def reference_onset(run):
+    """For older histories, accept a single clean transition on a named reference."""
+    times = np.asarray(run["timeline"], dtype=float)
+    onsets = set()
+    for trace in run["traces"]:
+        if str(trace["name"]).strip().lower() not in (
+            "ref",
+            "reference",
+            "setpoint",
+            "referencia",
+            "consigna",
+        ):
+            continue
+        y = np.asarray(trace["y"], dtype=float)
+        if y.shape != times.shape or len(y) < 2 or not np.isfinite(y).all():
+            return None
+        edges = np.flatnonzero(abs(np.diff(y)) > 1e-9 * np.ptp(y))
+        if len(edges) != 1:
+            return None
+        onsets.add(times[edges[0] + 1])
+    return onsets.pop() if len(onsets) == 1 else None
+
+
+def step_metrics(time, values, target, onset=None):
+    """Observed step metrics from the command onset, using a 2% target band.
 
     End error is measured at the last sample, without assuming convergence.
     A zero step amplitude has no relative overshoot or settling band.
@@ -44,8 +67,13 @@ def step_metrics(time, values, target):
         or np.any(np.diff(t[:n]) < 0)
     ):
         return (None,) * 4
-    y = y[:n]
-    delta = target - y[0]
+    onset = t[0] if onset is None else float(onset)
+    if not np.isfinite(onset) or onset > t[n - 1] or onset < t[0]:
+        return (None,) * 4
+    start = int(np.searchsorted(t[:n], onset))
+    baseline = y[max(0, start - 1)]
+    y, t = y[start:n], t[start:n]
+    delta = target - baseline
     error = target - y[-1]
     if not delta:
         return y[-1], None, None, error
@@ -53,7 +81,7 @@ def step_metrics(time, values, target):
     overshoot = max(0.0, relative.max() * 100)
     outside = np.flatnonzero(np.abs(relative) > 0.02 + 1e-12)
     first = outside[-1] + 1 if len(outside) else 0
-    settled = t[first] - t[0] if first < n else None
+    settled = t[first] - onset if first < len(y) else None
     return y[-1], overshoot, settled, error
 
 
@@ -176,7 +204,17 @@ class WaveformInspector(QWidget):
         self.target.setPrefix(_tr("Target") + "  ")
         self.target.setVisible(False)
         self.compare.toggled.connect(self.target.setVisible)
-        self.table = QTableWidget(0, 5)
+        self.onset = QDoubleSpinBox()
+        self.onset.setDecimals(6)
+        self.onset.setRange(-1, 1e9)
+        self.onset.setSingleStep(0.1)
+        self.onset.setSpecialValueText(_tr("Auto onset"))
+        self.onset.setValue(-1)
+        self.onset.setPrefix(_tr("Step at (s)") + "  ")
+        self.onset.setVisible(False)
+        self.compare.toggled.connect(self.onset.setVisible)
+        self.onset.valueChanged.connect(self._refresh_metrics)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             [
                 _tr("Trace"),
@@ -184,6 +222,7 @@ class WaveformInspector(QWidget):
                 _tr("Overshoot (%)"),
                 _tr("Settling (s)"),
                 _tr("End error"),
+                _tr("Step at (s)"),
             ]
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -196,7 +235,7 @@ class WaveformInspector(QWidget):
         self.table.setVisible(False)
         self.table.setToolTip(
             _tr(
-                "Assumes a step at the first sample. Settling requires staying within 2% of the step size through the end of the run."
+                "Uses the Step delay or a recorded reference edge. * marks a first-sample fallback. Settling uses a 2% band."
             )
         )
         self.compare.setToolTip(self.table.toolTip())
@@ -205,6 +244,7 @@ class WaveformInspector(QWidget):
         self.target.valueChanged.connect(self._refresh_metrics)
         btns.addWidget(self.compare)
         btns.addWidget(self.target)
+        btns.addWidget(self.onset)
         btns.addWidget(export_btn)
         btns.addWidget(autoscale_btn)
         btns.addStretch()
@@ -270,8 +310,14 @@ class WaveformInspector(QWidget):
         self.table.setRowCount(len(self.active_traces))
         for row, index in enumerate(sorted(self.active_traces)):
             trace = self.traces[index]
-            metrics = step_metrics(trace["time"], trace["y"], self.target.value())
+            onset = trace["step_time"] if self.onset.value() < 0 else self.onset.value()
+            metrics = step_metrics(trace["time"], trace["y"], self.target.value(), onset)
             values = [trace["name"]] + ["—" if v is None else f"{v:.5g}" for v in metrics]
+            values.append(
+                f"{onset:.6g}"
+                if onset is not None
+                else (f"{trace['time'][0]:.6g} *" if len(trace["time"]) else "—")
+            )
             for col, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
@@ -290,6 +336,7 @@ class WaveformInspector(QWidget):
                 self.timeline is None or run["timeline"][-1] > self.timeline[-1]
             ):
                 self.timeline = run["timeline"]
+            edge = reference_onset(run)
             for tr in run["traces"]:
                 trace_copy = {
                     "name": f"{run_name}: {tr['name']}",
@@ -299,6 +346,7 @@ class WaveformInspector(QWidget):
                     "time": run["timeline"],
                     "step": tr.get("step", False),
                     "run_idx": run_idx,
+                    "step_time": tr.get("step_time", edge),
                 }
                 self.traces.append(trace_copy)
 

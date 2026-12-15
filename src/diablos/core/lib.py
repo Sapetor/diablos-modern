@@ -1922,7 +1922,15 @@ class DSim:
 
         return G
 
-    def linearize(self, operating_point=None, input_blocks=None, output_blocks=None):
+    def linearize(
+        self,
+        operating_point=None,
+        input_blocks=None,
+        output_blocks=None,
+        *,
+        sampled=False,
+        loop_break=False,
+    ):
         """
         Linearize the system at an operating point.
 
@@ -1954,7 +1962,11 @@ class DSim:
 
         # Linearize
         result = linearizer.linearize_at_point(
-            operating_point=operating_point, input_blocks=input_blocks, output_blocks=output_blocks
+            operating_point=operating_point,
+            input_blocks=input_blocks,
+            output_blocks=output_blocks,
+            sampled=sampled,
+            loop_break=loop_break,
         )
 
         if result is not None:
@@ -2010,7 +2022,7 @@ class DSim:
         """Record the current run data for future inspection."""
         from diablos.core.plotting.scope_traces import get_scope_traces
 
-        timeline, traces = get_scope_traces(self)
+        timeline, traces = get_scope_traces(self, with_onset=True)
         if timeline is None or len(timeline) == 0:
             return
 

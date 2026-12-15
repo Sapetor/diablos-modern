@@ -121,6 +121,25 @@ reachable, observable dynamics. It is `None` for an inconclusive test or
 without an I/O selection. With multiple input channels, use the state-space
 matrices directly. The single-input `transfer_function` field is then `None`.
 
+### Sampled models and loop margins
+
+```python
+from diablos.api import load
+
+pi = load("examples/discrete_pi_zoh.diablos")
+closed = pi.linearize(inputs=["step0"], outputs=["tranfn4"], sampled=True)
+opened = pi.linearize(sampled=True, loop_break=True)
+print(closed["sample_time"], closed["eigenvalues"])
+print(opened["loop_break"], opened["transfer_function"])
+```
+
+`sampled=True` returns the one-period state transition and output matrices.
+Stability uses the unit circle. For multiple candidate returns, specify a
+junction and its zero-based input index, for example `loop_break=("sum1", 1)`.
+The probe replaces the input/output selection for this call. The returned
+transfer function includes the feedback sensor and uses the negative-feedback
+convention `1 + L`. See [Linearization](analysis.md#linearization) for limits.
+
 Monte Carlo and sweep targets must name existing blocks and parameters.
 Use qualified names such as `Subsystem1/k` inside subsystems. Invalid
 targets, nonfinite or reversed uniform bounds, nonfinite sweep values and
@@ -142,7 +161,7 @@ bands, which need every trace. The result dictionaries are the ones the Analysis
 | `FileNotFoundError` | `load` of a missing file |
 | `diablos.api.SimulationError` | the diagram will not load, or a run fails (the message says why) |
 | `KeyError` | an unknown block, parameter or signal name |
-| `ValueError` | bad arguments, or `linearize` on a diagram that does not compile or has no continuous states |
+| `ValueError` | bad arguments, or `linearize` on a diagram that does not compile or has no states in the selected mode |
 
 ## Notes
 

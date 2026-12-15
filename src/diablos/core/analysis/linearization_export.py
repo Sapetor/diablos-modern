@@ -156,15 +156,19 @@ def _emit_code(result, py):
         lines.append("")
     for name, mat in (("A", a), ("B", b), ("C", c), ("D", d)):
         lines.append(name + " = " + fmt_matrix(mat) + sfx)
+    dt = result.get("sample_time")
+    period = f", {float(dt)!r}" if dt else ""
     if ss_ok:
-        lines.append("sys = control.ss(A, B, C, D)" if py else "sys = ss(A, B, C, D);")
+        lines.append(
+            f"sys = control.ss(A, B, C, D{period})" if py else f"sys = ss(A, B, C, D{period});"
+        )
 
     if tf_ok:
         lines.append("")
         lines.append(cm + " Transfer function")
         lines.append("num = " + fmt_vector(num) + sfx)
         lines.append("den = " + fmt_vector(den) + sfx)
-        lines.append("G = control.tf(num, den)" if py else "G = tf(num, den);")
+        lines.append(f"G = control.tf(num, den{period})" if py else f"G = tf(num, den{period});")
 
     return "\n".join(lines) + "\n"
 
@@ -187,6 +191,8 @@ def _collect_arrays(result):
     """
     result = result or {}
     data = {}
+    if result.get("sample_time"):
+        data["sample_time"] = np.asarray(result["sample_time"])
     for key, coerce in (
         ("A", _to_2d),
         ("B", _to_2d),

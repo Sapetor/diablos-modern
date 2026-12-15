@@ -89,7 +89,16 @@ class AnalysisController:
 
     # ------------------------------------------------------------------ public
 
-    def analyze(self, input_blocks=None, output_blocks=None, find_trim=False, loop_transfer=False):
+    def analyze(
+        self,
+        input_blocks=None,
+        output_blocks=None,
+        find_trim=False,
+        loop_transfer=False,
+        *,
+        sampled=False,
+        loop_break=False,
+    ):
         """Linearize ``self.dsim`` and return the shared result-dict contract.
 
         Args:
@@ -108,6 +117,8 @@ class AnalysisController:
             # interpret that as a request to start stepping the simulation.
             lin = Linearizer(self.dsim.clone_for_analysis())
 
+            if sampled and find_trim:
+                raise ValueError(tr("Trim is available only for continuous models."))
             operating_point = None
             trim_note = None
             if find_trim:
@@ -126,6 +137,8 @@ class AnalysisController:
                 operating_point=operating_point,
                 input_blocks=input_blocks,
                 output_blocks=output_blocks,
+                **({"sampled": True} if sampled else {}),
+                **({"loop_break": loop_break} if loop_break else {}),
             )
             if lin_res is None:
                 return _empty_result(tr("Diagram has no continuous states; nothing to linearize."))
@@ -266,6 +279,10 @@ class AnalysisController:
         result["poles"] = poles
         result["stability"] = lin_res.get("stability")
         result["is_bibo_stable"] = self._opt_bool(lin_res.get("is_bibo_stable"))
+        dt = lin_res.get("sample_time", 0.0)
+        result["sample_time"] = dt
+        result["loop_break"] = lin_res.get("loop_break")
+        loop_transfer = loop_transfer or bool(result["loop_break"])
         result["loop_transfer"] = loop_transfer
         result["is_stable"] = bool(lin_res.get("is_stable", False))
         result["time_constants"] = [float(t) for t in lin_res.get("time_constants", [])]
@@ -310,7 +327,7 @@ class AnalysisController:
             result["tf_num"] = num.tolist()
             result["tf_den"] = den.tolist()
             result["zeros"] = self._tf_zeros(num)
-            bode, margins = self._bode_and_margins(num, den, loop_transfer)
+            bode, margins = self._bode_and_margins(num, den, loop_transfer, dt)
             result["bode"] = bode
             if margins is not None:
                 for kind, unit in (("gain", "db"), ("phase", "deg")):
@@ -320,7 +337,7 @@ class AnalysisController:
                         key = f"{kind}_margin_{unit}"
                         result[key] = margins[key]
                         result[f"{kind}_crossover"] = margins[f"{kind}_crossover_w"]
-            step, impulse = self._step_impulse(num, den)
+            step, impulse = self._step_impulse(num, den, dt)
             result["step_response"] = step
             result["impulse_response"] = impulse
 
@@ -380,7 +397,7 @@ class AnalysisController:
         return [[float(np.real(r)), float(np.imag(r))] for r in roots]
 
     @staticmethod
-    def _bode_and_margins(num, den, loop_transfer=False):
+    def _bode_and_margins(num, den, loop_transfer=False, dt=0.0):
         """Compute a continuous Bode response and gain/phase margins.
 
         Reuses BaseAnalyzer's static helpers for the frequency grid and the
@@ -393,9 +410,17 @@ class AnalysisController:
         from diablos.gui.analysis.analyzers.base_analyzer import BaseAnalyzer
 
         try:
-            w = BaseAnalyzer._auto_frequency_range(num, den)
-            tf = signal.TransferFunction(num, den)
-            w, response = tf.freqresp(w=w)
+            if dt:
+                w = np.minimum(
+                    BaseAnalyzer._auto_frequency_range(num, den, dt=dt, n_points=2048), np.pi / dt
+                )
+                z = np.exp(1j * w * dt)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    response = np.polyval(num, z) / np.polyval(den, z)
+            else:
+                w = BaseAnalyzer._auto_frequency_range(num, den)
+                tf = signal.TransferFunction(num, den)
+                w, response = tf.freqresp(w=w)
             with np.errstate(divide="ignore", invalid="ignore"):
                 mag_db = 20.0 * np.log10(np.abs(response))
             phase_deg = np.degrees(np.angle(response))
@@ -426,7 +451,7 @@ class AnalysisController:
         return bode, margins
 
     @staticmethod
-    def _step_impulse(num, den):
+    def _step_impulse(num, den, dt=0.0):
         """Time-domain step and impulse responses of a SISO num/den system.
 
         Returns (step_dict, impulse_dict), each ``{"t": [...], "y": [...]}`` or
@@ -437,7 +462,11 @@ class AnalysisController:
         out = {}
         for name, fn in (("step", signal.step), ("impulse", signal.impulse)):
             try:
-                t, y = fn((num, den))
+                if dt:
+                    discrete = signal.dstep if name == "step" else signal.dimpulse
+                    t, y = discrete((num, den, dt), n=201)
+                else:
+                    t, y = fn((num, den))
                 t = np.asarray(t, dtype=float).flatten()
                 y = np.asarray(y, dtype=float).flatten()
                 finite = np.isfinite(t) & np.isfinite(y)
@@ -470,7 +499,23 @@ class AnalysisController:
 
         lines.append(tr("States: {count}", count=result["n_states"]))
 
-        if result["is_stable"]:
+        if result["loop_break"]:
+            junction, port = result["loop_break"]
+            lines.append(
+                tr(
+                    "Feedback opened at {block}, input {port}. Stability refers to the open loop.",
+                    block=junction,
+                    port=port + 1,
+                )
+            )
+        if result["sample_time"]:
+            lines.append(tr("Sample period (s): {dt}", dt=result["sample_time"]))
+            verdict = {
+                "asymptotically_stable": tr("Stable"),
+                "marginal": tr("Marginal"),
+                "unstable": tr("Unstable"),
+            }.get(result["stability"], tr("Inconclusive"))
+        elif result["is_stable"]:
             verdict = tr("STABLE (all poles in the open left-half plane)")
         elif lin_res.get("is_marginally_stable"):
             verdict = tr("MARGINALLY STABLE (semisimple imaginary-axis poles)")
@@ -545,7 +590,7 @@ class AnalysisController:
                 frequency = result[f"{kind}_crossover"]
                 return f"{value:.4g} {suffix}" + tr(" @ {v} rad/s", v=f"{frequency:.4g}")
 
-            lines.append(tr("Open-loop L(s)"))
+            lines.append(tr("Open-loop L(z)") if result["sample_time"] else tr("Open-loop L(s)"))
             lines.append(
                 tr(
                     "Gain margin: {gain_margin}, Phase margin: {phase_margin}",
@@ -554,7 +599,11 @@ class AnalysisController:
                 )
             )
         elif result["tf_num"] is not None:
-            lines.append(tr("Margins require an explicitly selected open-loop transfer L(s)."))
+            lines.append(
+                tr("Margins require an open loop.")
+                if result["sample_time"]
+                else tr("Margins require an explicitly selected open-loop transfer L(s).")
+            )
 
         return "\n".join(lines)
 

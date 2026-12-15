@@ -89,7 +89,7 @@ class Linearizer:
                 names.extend(f"{b_name}_x{i}" for i in range(size))
         return names
 
-    def _compile_diagram(self) -> Tuple[Any, np.ndarray, Dict]:
+    def _compile_diagram(self, *, sampled=False, loop_break=False) -> Tuple[Any, np.ndarray, Dict]:
         """Compile the current DSim diagram via the engine's fast path.
 
         Returns (model_func, y0, state_map). model_func(t, y) -> dy/dt, and (when
@@ -128,17 +128,35 @@ class Linearizer:
         for b in current_blocks:
             engine._resolve_block_params(b, dt, wm, ws_fp)
 
-        if not engine.check_compilability(current_blocks, allow_discrete=False):
+        if not engine.check_compilability(current_blocks, allow_discrete=sampled):
             raise ValueError(
-                "Diagram is not compilable for continuous-time linearization. "
+                f"Diagram is not compilable for {'sampled' if sampled else 'continuous-time'} linearization. "
                 f"{engine.get_compile_fallback_reason()}."
             )
 
         sorted_blocks = sorted(current_blocks, key=lambda b: b.hierarchy)
-        model_func, y0, state_map, _ = engine.compiler.compile_system(
-            current_blocks, sorted_blocks, current_lines
-        )
-        return model_func, np.asarray(y0, dtype=float), state_map
+
+        def compile_model(wiring):
+            model, y0, state_map, matrices = engine.compiler.compile_system(
+                current_blocks, sorted_blocks, wiring
+            )
+            if sampled:
+                from .sampled import sampled_map
+
+                return sampled_map(model, y0, state_map, current_blocks, wiring, matrices)
+            return model, np.asarray(y0, dtype=float), state_map
+
+        closed, y0, state_map = compile_model(current_lines)
+        if not loop_break:
+            return closed, y0, state_map
+        from .feedback import cut_return
+
+        wiring, port, name = cut_return(current_blocks, current_lines, loop_break)
+        opened, _, opened_map = compile_model(wiring)
+        if opened_map != state_map:
+            raise ValueError("Opening this return changes state ordering.")
+        opened.feedback = (closed, port, name)
+        return opened, y0, state_map
 
     def find_operating_point(
         self, t: float = 0.0, y_guess: np.ndarray = None, input_overrides: Dict[str, Any] = None
@@ -199,6 +217,9 @@ class Linearizer:
         output_blocks: List[str] = None,
         t: float = 0.0,
         eps: float = 1e-6,
+        *,
+        sampled=False,
+        loop_break=False,
     ) -> Optional[Dict]:
         """
         Numerically linearize the diagram at an operating point.
@@ -219,12 +240,14 @@ class Linearizer:
             output_blocks: block names whose signal is the output y (for C, D).
             t: time at which to evaluate the operating point (default 0.0).
             eps: relative finite-difference step.
+            sampled: linearize one complete period of a single-rate diagram.
+            loop_break: True for a unique negative return or (junction, zero-based
+                port). Replaces the I/O selection with a probe and its return.
 
         Returns:
             Dict with A (+ B, C, D when I/O given), eigenvalues and stability
             info, transfer function and controllability/observability (when I/O
-            given), plus state/input/output names. None if the diagram has no
-            continuous states.
+            given), plus state/input/output names. None if the diagram has no states.
 
         Raises:
             ValueError: no DSim, diagram not compilable, or an unknown I/O block.
@@ -232,7 +255,12 @@ class Linearizer:
         if self.dsim is None:
             raise ValueError("DSim instance required for linearization")
 
-        model_func, y0, state_map = self._compile_diagram()
+        if sampled or loop_break:
+            model_func, y0, state_map = self._compile_diagram(
+                sampled=sampled, loop_break=loop_break
+            )
+        else:
+            model_func, y0, state_map = self._compile_diagram()
         y0 = y0.copy()
 
         # Optionally move the operating point (override compiled initial states).
@@ -253,6 +281,16 @@ class Linearizer:
                         size,
                     )
 
+        metadata = {}
+        if sampled:
+            metadata["sample_time"] = model_func.sample_time
+        if loop_break:
+            from .feedback import PROBE, probe_model
+
+            closed, port, returned = model_func.feedback
+            model_func = probe_model(model_func, closed, returned, t, y0)
+            input_blocks, output_blocks = [PROBE], [returned]
+            metadata["loop_break"] = port
         n = len(y0)
         state_names = self._state_names_from_map(state_map)
         if n == 0:
@@ -268,7 +306,8 @@ class Linearizer:
             "n_states": n,
             "operating_point": y0,
         }
-        result.update(self.analyze_stability(A))
+        result.update(metadata)
+        result.update(self.analyze_stability(A, discrete=sampled))
 
         # B, C, D require designated inputs/outputs and the evaluate() hook.
         evaluate = getattr(model_func, "evaluate", None)
@@ -351,7 +390,9 @@ class Linearizer:
                 result["transfer_function"] = {"num": num, "den": den}
             result["controllable"] = self.is_controllable(A, B)
             result["observable"] = self.is_observable(A, C)
-            result["is_bibo_stable"] = bibo_stability(A, B, C, result["stability"])
+            result["is_bibo_stable"] = bibo_stability(
+                A, B, C, result["stability"], discrete=sampled
+            )
 
         return result
 
@@ -390,7 +431,7 @@ class Linearizer:
             logger.error(f"Failed to convert to transfer function: {e}")
             return None, None
 
-    def analyze_stability(self, A: np.ndarray) -> Dict:
+    def analyze_stability(self, A: np.ndarray, *, discrete=False) -> Dict:
         """
         Perform stability analysis on A matrix.
 
@@ -402,21 +443,21 @@ class Linearizer:
         """
         eigenvalues = np.linalg.eigvals(A)
 
-        # Real parts
-        real_parts = np.real(eigenvalues)
+        decay = np.abs(eigenvalues) if discrete else np.real(eigenvalues)
 
-        stability = internal_stability(A, eigenvalues)
+        stability = internal_stability(A, eigenvalues, discrete=discrete)
 
         # Dominant pole
-        dominant_idx = np.argmax(real_parts)
+        dominant_idx = np.argmax(decay)
         dominant_pole = eigenvalues[dominant_idx]
 
         # Time constants (for real negative eigenvalues). Use a tolerance on
         # the imaginary part so genuinely-real eigenvalues that eigvals returns
         # with a tiny numerical imaginary component are still included.
+        modes = [] if discrete else eigenvalues
         imag_tol = 1e-9
         time_constants = []
-        for ev in eigenvalues:
+        for ev in modes:
             if abs(np.imag(ev)) < imag_tol and np.real(ev) < 0:
                 time_constants.append(-1.0 / np.real(ev))
 
@@ -424,7 +465,7 @@ class Linearizer:
         # eigenvalues with a positive imaginary part so each complex-conjugate
         # pair is counted once rather than twice.
         oscillatory_modes = []
-        for i, ev in enumerate(eigenvalues):
+        for ev in modes:
             if np.imag(ev) > imag_tol:
                 omega_n = np.abs(ev)
                 zeta = -np.real(ev) / omega_n if omega_n > 0 else 0

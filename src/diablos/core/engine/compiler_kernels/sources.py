@@ -12,6 +12,18 @@ from scipy import signal
 from diablos.core.engine.compiler_kernels import EventSpec, events, kernel
 
 
+@kernel("Slider", "Knob")
+def build_control(ctx):
+    from diablos.blocks.manual_controls import control_range
+
+    value = control_range(ctx.params)[2]
+
+    def read(t, y, dy_vec, signals):
+        signals[ctx.b_name] = value
+
+    return read
+
+
 @kernel("Constant")
 def build_constant(ctx):
     b_name = ctx.b_name

@@ -36,6 +36,21 @@ diagram also saves its solver settings.
 | **Plot Window Range [samples]** | How many samples the live plot window keeps. |
 | **Enable Dynamic Plotting** | Draw scope traces while the run proceeds. |
 
+### Adjust controls during a run
+
+Open `examples/live_controls.diablos`. Enable **Run in real-time** and
+**Enable Dynamic Plotting** in Simulation Configuration and press **F5**.
+The scope shows the selected command and the response of a first-order plant.
+
+![Slider and knob connected to the two inputs of a manual switch](../images/examples/live_controls.png)
+
+- In **Sources**, drag a **Slider** horizontally or a **Knob** vertically.
+  Both produce scalar signals bounded by their **min** and **max** parameters.
+- In **Routing**, click the center of a **Manual Switch** to select A or B.
+  A switch can also choose between two vector signals.
+- Drag a block by the edge to reposition it. Each adjustment supports Undo.
+  Saving stores the final settings. A batch run uses fixed values for the entire run.
+
 ### Solver methods
 
 Eight methods are offered, in this order:
@@ -177,10 +192,17 @@ the runs and traces you want to compare.
 
 ![Tank output and measured step metrics for three gains](../images/compare-steps.png)
 
-The calculation assumes the step starts at the first sample. Overshoot and
-the 2% band use the change from the initial value to the target. Settling
-time starts at the first sample and ends when all remaining samples are in
-the band. A dash means the trace did not settle or the metric is undefined.
+**Step at (s)** shows the time used for each trace. The inspector first uses
+the delay of an unambiguous upstream Step, including an off-grid delay.
+Without that information, it looks for one clean edge in a recorded reference
+named `ref`, `reference`, `setpoint`, `referencia` or `consigna`. An asterisk
+marks a fallback to the first sample. Enter an onset to override all selected
+traces, or return to **Auto onset** at the minimum of the time control.
+
+Overshoot and the 2% band use the change from the last pre-step sample to
+the target. For a step at the start of a run the first sample is the baseline.
+Settling time runs from the command to the first sample after which the output
+stays in the band. A dash means the trace did not settle or the metric is undefined.
 **End error** is the target minus the last sample. A longer run can change it.
 
 **Export CSV** writes the selected traces. Traces sampled at the same times

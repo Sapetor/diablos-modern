@@ -25,14 +25,22 @@ Four tools live on the **Analysis** menu. Four more are right-click actions on
 
 **Analysis ▸ Linearize & Analyze…**
 
-DiaBloS linearizes numerically, not symbolically: it compiles the diagram to its
-ODE right-hand side and takes finite differences of that. Nonlinear blocks —
-saturations, deadbands, lookup tables, `Function` expressions — are therefore
-included, linearized about the operating point rather than ignored.
+For continuous models DiaBloS takes finite differences of the compiled ODE
+at the operating point. This includes nonlinear blocks such as saturations,
+deadbands, lookup tables and `Function` expressions. Trim is continuous only.
 
-Linearization and trim require a continuous-time model. A diagram with a
-sampled controller can run on the hybrid solver, but taking an ODE Jacobian
-while holding the controller output fixed would omit the sampled feedback.
+For a digital controller, **Sampled-data model (one common clock)** computes
+the Jacobian of one complete period. It samples the current error, updates the
+controller, holds its output and integrates the plant to the next tick.
+Outputs correspond to the current tick. Exogenous inputs stay constant
+over the interval. The pole map includes the unit circle and the Bode sweep
+ends at the Nyquist frequency in rad/s. Exported models retain the period.
+
+This mode supports ZeroOrderHold, discrete transfer functions and state-space
+blocks, and rate-configured TranFn, StateSpace and PID blocks. Use one common
+clock. Transport delays, random blocks, sampled direct-feedthrough cycles and
+other sampled kernels are unsupported. A sampled PID uses its recurring update,
+so the special startup tick can differ from the linear model.
 
 Try `c01_tank_feedback`. Click **ref** in the preview to select the input,
 then **tank** to select the output. Leave the open-loop option off. This
@@ -48,6 +56,12 @@ The setup dialog provides these options.
 - **Outputs (signals)** — which signals count as outputs `y`
 - **Find operating point (trim) first** — solve for the equilibrium and
   linearize there instead of at the current state
+- **Open feedback for margins** — select a scalar return to a negative Sum
+  input or the measurement input of a PID. The analyzer identifies paths
+  that close a loop, opens only the chosen branch at its operating value
+  and includes the sensor in the return ratio. Other loops stay closed.
+  Stability, poles and responses now refer to the opened model. Choose
+  **Analyze as wired** for the original diagram.
 - **Treat selected SISO transfer as open-loop L(s)** — enable gain and phase
   margins only when the chosen input and output already describe the loop
   transfer for negative feedback. This option leaves the wiring intact.
@@ -77,6 +91,12 @@ reports two kinds of stability for the continuous linearization.
   initial state. A single integrator fails this test. An unstable state
   can also be hidden from a particular input or output. Numerically
   ambiguous cases can give an inconclusive result.
+
+Try `discrete_pi_zoh.diablos`. Open the plant return to the error Sum.
+With a 0.1 s period the phase margin is about 37.1° at 1.27 rad/s and the
+gain margin is about 21 dB. The open loop has an integrator at `z = 1`.
+Choose **Analyze as wired** and verify that all three closed-loop poles
+are inside the unit circle.
 
 For example, select the open loop `L(s) = 10/(s+1)²` and enable margins.
 The phase margin is about 36.87° at 3 rad/s. With unity feedback connected,

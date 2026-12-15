@@ -332,13 +332,18 @@ class Diagram:
         operating_point: Optional[Dict[str, Any]] = None,
         t: float = 0.0,
         eps: float = 1e-6,
+        *,
+        sampled=False,
+        loop_break=False,
     ) -> Dict[str, Any]:
         """Linearize the compiled diagram by finite differences.
 
         Always returns ``A`` (plus ``eigenvalues``, ``stability``, ``is_stable``, ``state_names``);
         with ``inputs`` (source-block names) and ``outputs`` (block names) also
         ``B``, ``C``, ``D``, ``is_bibo_stable`` and a single-input ``transfer_function``. Raises ValueError when
-        the diagram does not compile or has no continuous states.
+        the diagram does not compile or has no states. Use sampled=True for a
+        single-rate discrete or sampled-data model. Use loop_break=True to open
+        a unique negative return or pass (junction_name, zero_based_port).
         """
         res = self._linearizer().linearize_at_point(
             operating_point=operating_point,
@@ -346,6 +351,8 @@ class Diagram:
             output_blocks=outputs,
             t=t,
             eps=eps,
+            sampled=sampled,
+            loop_break=loop_break,
         )
         if res is None:
             raise ValueError("Diagram has no continuous states; nothing to linearize")

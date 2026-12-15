@@ -243,7 +243,19 @@ def _allocate_states(blocks) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, tupl
 #                          run last and their derivatives see final inputs.
 # Both sets hold canonical spellings only (canonical_fn is the one normalizer).
 SOURCE_FNS = frozenset(
-    {"Step", "Sine", "Constant", "From", "Ramp", "Noise", "Wavegenerator", "Prbs", "Impulse"}
+    {
+        "Step",
+        "Sine",
+        "Slider",
+        "Knob",
+        "Constant",
+        "From",
+        "Ramp",
+        "Noise",
+        "Wavegenerator",
+        "Prbs",
+        "Impulse",
+    }
 )
 STATE_FNS = frozenset(
     {
@@ -478,6 +490,9 @@ class SystemCompiler:
             "Matrixgain",
             "Sum",
             "Constant",
+            "Slider",
+            "Knob",
+            "Manualswitch",
             "Sine",
             "Step",
             # 'Impulse' — excluded: the compiled path models the impulse as a

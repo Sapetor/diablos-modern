@@ -68,6 +68,7 @@ class RunHistoryService:
                             "name": tr.get("name", ""),
                             "y": np.array(tr.get("y", []), dtype=float),
                             "step": bool(tr.get("step", False)),
+                            **({"step_time": tr["step_time"]} if "step_time" in tr else {}),
                         }
                     )
                 loaded.append(
@@ -111,6 +112,7 @@ class RunHistoryService:
                                 if hasattr(tr.get("y"), "tolist")
                                 else (tr.get("y") or []),
                                 "step": bool(tr.get("step", False)),
+                                **({"step_time": tr["step_time"]} if "step_time" in tr else {}),
                             }
                             for tr in run.get("traces", [])
                         ],

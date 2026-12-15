@@ -32,6 +32,8 @@ from diablos.gui.transfer_labels import transfer_terms
 from diablos.core.icon_path import to_qpainterpath
 from diablos.core.models.block_shape import resolve_block_shape
 
+from diablos.gui.manual_controls import CONTROLS, draw_control
+
 logger = logging.getLogger(__name__)
 
 # The outline vocabulary (BLOCK_SHAPES) and the rule that picks one live in
@@ -529,15 +531,18 @@ class BlockRenderer:
         # Draw block-specific icon
         painter.setPen(_cached_pen(theme_manager.get_color("block_icon_color"), 2))
 
-        # The block's own draw_icon() path depends only on the block class and
-        # its rect (no draw_icon reads instance state), so it is memoized.
-        path = self._icon_source_path(block)
-        if not path.isEmpty():
-            painter.drawPath(_cached_icon_transform(block).map(path))
-
-        # Text glyphs (1/s, PID, Sum signs, the Gain value ...) that a
-        # QPainterPath cannot express are painted directly.
-        self._draw_icon_text(block, painter)
+        # Palette icons are static. Canvas controls display their live values.
+        if block.block_fn in CONTROLS:
+            painter.save()
+            try:
+                draw_control(block, painter)
+            finally:
+                painter.restore()
+        else:
+            path = self._icon_source_path(block)
+            if not path.isEmpty():
+                painter.drawPath(_cached_icon_transform(block).map(path))
+            self._draw_icon_text(block, painter)
 
         # Draw ports
         if draw_ports:

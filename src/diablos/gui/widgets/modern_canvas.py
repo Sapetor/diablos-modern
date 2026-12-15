@@ -110,6 +110,9 @@ class ModernCanvas(QWidget):
         self._alignment_guides = []
 
         # Simulation lifecycle controller (re-emits status as our own signal)
+        from diablos.gui.manual_controls import ControlGesture
+
+        self._control = ControlGesture(self)
         self._sim_controller = SimulationController(self.dsim, parent=self)
         self._sim_controller.status_changed.connect(self.simulation_status_changed)
         self._sim_controller.state_changed.connect(self.simulation_state_changed)
@@ -586,7 +589,12 @@ class ModernCanvas(QWidget):
     def mousePressEvent(self, event):
         """Handle mouse press events."""
         try:
-            # Delegate completely to InteractionManager
+            if (
+                self.state == State.IDLE
+                and self.connection_manager.connection_state.creation_state != "start"
+                and self._control.begin(event)
+            ):
+                return
             self.interaction_manager.handle_mouse_press(event)
 
         except Exception as e:
@@ -883,12 +891,14 @@ class ModernCanvas(QWidget):
             # coordinate transform stays observable without disrupting moves.
             logger.debug(f"Cursor coordinate emit failed: {e}")
         # Delegate to InteractionManager
-        self.interaction_manager.handle_mouse_move(event)
+        if not self._control.move(event):
+            self.interaction_manager.handle_mouse_move(event)
 
     def mouseReleaseEvent(self, event):
         """Handle mouse release events."""
         # Delegate to InteractionManager
-        self.interaction_manager.handle_mouse_release(event)
+        if not self._control.finish(event):
+            self.interaction_manager.handle_mouse_release(event)
 
     def _finish_drag(self):
         """Finish dragging operation."""

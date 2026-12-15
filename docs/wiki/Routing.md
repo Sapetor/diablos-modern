@@ -10,6 +10,7 @@ You can find detailed information about parameters and usage below.
 | [From](#from) | From Tag. |
 | [Goto](#goto) | Goto Tag. |
 | [Inport](#inport) | Subsystem input port. |
+| [ManualSwitch](#manualswitch) | Click to select one of two inputs. |
 | [Mux](#mux) | Multiplexer (Mux). |
 | [NetworkChannel](#networkchannel) | Lossy, jittery communication link (loss + random latency). |
 | [Outport](#outport) | Subsystem output port. |
@@ -97,6 +98,19 @@ Place inside a Subsystem to define external inputs.
 The port name (e.g., "In1", "In2") determines the label shown on the parent block.
 
 **Ports**: 0 In, 1 Out
+
+---
+
+### ManualSwitch
+
+Click the center of **Manual Switch** to select input A or B. The output
+passes the selected signal through unchanged. Use inputs of the same
+dimension. Enable **Run in real-time** to switch during a simulation.
+See the [live controls example](Examples.md#live_controlsdiablos).
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `second` | bool | `False` | Select input B when enabled, otherwise A. |
 
 ---
 

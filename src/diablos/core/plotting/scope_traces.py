@@ -81,7 +81,33 @@ def scope_step_modes(dsim):
     return modes
 
 
-def get_scope_traces(dsim):
+def _step_onset(dsim, scope, sources):
+    """Follow upstream wiring, including feedback, once per block."""
+    from diablos.core.engine.block_params import runtime_params
+
+    pending, visited, times = [scope.name], set(), set()
+    while pending:
+        name = pending.pop()
+        if name in visited or name not in sources:
+            continue
+        visited.add(name)
+        block = sources[name]
+        if block.block_fn == "Step":
+            params = runtime_params(block)
+            if params.get("type", "up") not in ("up", "down"):
+                return None
+            try:
+                delay = float(params.get("delay", 0.0))
+            except (ValueError, TypeError):
+                return None
+            if np.isfinite(delay):
+                times.add(delay)
+        else:
+            pending.extend(_src_name(conn) for conn in input_connections(dsim, name))
+    return times.pop() if len(times) == 1 else None
+
+
+def get_scope_traces(dsim, *, with_onset=False):
     """``(timeline, traces)`` with traces ``[{'name', 'y', 'step'}, ...]``.
 
     ``(None, [])`` when there is no timeline (nothing has run).
@@ -96,7 +122,9 @@ def get_scope_traces(dsim):
     # a buffer shifted every later Scope's step flag onto the wrong trace.)
     step_modes = dict(zip((id(b) for b in scopes), scope_step_modes(dsim)))
     traces = []
+    sources = {b.name: b for b in _source_blocks(dsim)} if with_onset else {}
     for block in scopes:
+        start = len(traces)
         labels = block.exec_params.get("vec_labels", block.params.get("vec_labels"))
         vec = block.exec_params.get("vector", block.params.get("vector"))
         if vec is None:
@@ -114,4 +142,9 @@ def get_scope_traces(dsim):
                 else:
                     name = f"{block.name}[{i}]"
                 traces.append({"name": name, "y": arr[:, i], "step": step_flag})
+        if with_onset:
+            onset = _step_onset(dsim, block, sources)
+            if onset is not None:
+                for trace in traces[start:]:
+                    trace["step_time"] = onset
     return timeline, traces

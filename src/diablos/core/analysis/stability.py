@@ -1,15 +1,33 @@
-"""Continuous-time stability of a linearization and its selected I/O map."""
+"""Continuous and discrete stability of a linearization and its selected I/O map."""
 
 import numpy as np
 
 
-def internal_stability(A, poles):
+def internal_stability(A, poles, *, discrete=False):
     """Classify boundedness of exp(At), allowing only semisimple axis poles.
 
     Use a narrow roundoff threshold for testing multiplicities and a wider
     uncertainty band for a numerical Jacobian. A small real part alone is
     insufficient evidence that a pole lies on the imaginary axis.
     """
+    if discrete:
+        # Test powers of A on the unit circle, including defective repeated poles.
+        radius = np.abs(poles)
+        if np.any(radius > 1 + 1e-9):
+            return "unstable"
+        boundary = poles[radius >= 1 - 1e-9]
+        if not boundary.size:
+            return "asymptotically_stable"
+        tol = np.finfo(float).eps * len(A) * 8
+        if np.any(abs(abs(boundary) - 1) > tol):
+            return "inconclusive"
+        for pole in boundary:
+            count = np.count_nonzero(abs(boundary - pole) <= tol)
+            if count > 1:
+                singular = np.linalg.svd(A - pole * np.eye(len(A)), compute_uv=False)
+                if np.count_nonzero(singular <= tol * max(1.0, singular[0])) < count:
+                    return "unstable"
+        return "marginal"
     scale = np.maximum(1.0, np.abs(poles))
     band = 1e-9 * scale
     if np.any(poles.real > band):
@@ -54,8 +72,8 @@ def _basis(matrix):
     return u[:, s > tol]
 
 
-def bibo_stability(A, B, C, stability):
-    """Test Hurwitz stability on the reachable, observable subsystem only.
+def bibo_stability(A, B, C, stability, *, discrete=False):
+    """Test asymptotic stability on the reachable, observable subsystem only.
 
     D is a finite static gain. Remove unreachable modes first, then quotient
     out unobservable modes. Neither can contribute poles to the I/O map.
@@ -79,7 +97,7 @@ def bibo_stability(A, B, C, stability):
             if q.shape[1] < len(A):
                 A = q.T @ A @ q
                 C = C @ q
-                stability = internal_stability(A, np.linalg.eigvals(A))
+                stability = internal_stability(A, np.linalg.eigvals(A), discrete=discrete)
         return None if stability == "inconclusive" else stability == "asymptotically_stable"
     except np.linalg.LinAlgError:
         return None

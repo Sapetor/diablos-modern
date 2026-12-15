@@ -10,11 +10,13 @@ You can find detailed information about parameters and usage below.
 | [Constant](#constant) | Outputs a constant value. |
 | [FromFile](#fromfile) | Replays a time-series loaded from a CSV/NPZ/MAT/text file. |
 | [Impulse](#impulse) | Discrete impulse (Dirac delta approximation). |
+| [Knob](#knob) | Drag vertically to set a scalar output. |
 | [Noise](#noise) | White Noise Generator. |
 | [PRBS](#prbs) | Pseudo-Random Binary Sequence (PRBS). |
 | [Ramp](#ramp) | Generates a Linear Ramp signal. |
 | [RandomSource](#randomsource) | Seeded random value, held between sample instants. |
 | [Sine](#sine) | Generates a Sinusoidal signal. |
+| [Slider](#slider) | Drag horizontally to set a scalar output. |
 | [Step](#step) | Generates a Step function. |
 | [WaveGenerator](#wavegenerator) | Generates periodic waveforms (Sine, Square, Triangle, Sawtooth). |
 | [SystemIdentification](#systemidentification) | Fit a transfer function to recorded data. |
@@ -40,6 +42,20 @@ To create a vector, use [v1, v2, ...].
 | `value` | float | `1.0` | Constant output value. |
 
 **Ports**: 0 In, 1 Out
+
+---
+
+### Knob
+
+Drag vertically to set a scalar output. In **Run in real-time** mode, the simulation uses the
+updated value at the next computation step. Drag the edge to reposition
+the block. Try the [live controls example](Examples.md#live_controlsdiablos).
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `min` | float | `0.0` | Lower limit. |
+| `max` | float | `1.0` | Upper limit, strictly larger than the lower limit. |
+| `value` | float | `0.5` | Output clipped to the specified range. |
 
 ---
 
@@ -143,6 +159,20 @@ Standard test signal for frequency response analysis.
 | `init_angle` | float | `0.0` | The initial angle of the sine wave. |
 
 **Ports**: 0 In, 1 Out
+
+---
+
+### Slider
+
+Drag horizontally to set a scalar output. In **Run in real-time** mode, the simulation uses the
+updated value at the next computation step. Drag the edge to reposition
+the block. Try the [live controls example](Examples.md#live_controlsdiablos).
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `min` | float | `0.0` | Lower limit. |
+| `max` | float | `1.0` | Upper limit, strictly larger than the lower limit. |
+| `value` | float | `0.5` | Output clipped to the specified range. |
 
 ---
 

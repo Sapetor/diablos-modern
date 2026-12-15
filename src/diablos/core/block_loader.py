@@ -54,6 +54,7 @@ _BLOCK_MODULES = [
     "diablos.blocks.logical_operator",
     "diablos.blocks.lookup_table",
     "diablos.blocks.lqr",
+    "diablos.blocks.manual_controls",
     "diablos.blocks.math_function",
     "diablos.blocks.matrix_gain",
     "diablos.blocks.mux",

@@ -1,0 +1,248 @@
+{
+    "sim_data": {
+        "wind_width": 1280,
+        "wind_height": 770,
+        "fps": 60,
+        "sim_time": 30.0,
+        "sim_dt": 0.02,
+        "sim_trange": 100
+    },
+    "blocks_data": [
+        {
+            "block_fn": "Slider",
+            "sid": 0,
+            "username": "Slider",
+            "coords_left": 90,
+            "coords_top": 120,
+            "coords_width": 130,
+            "coords_height": 66,
+            "coords_height_base": 66,
+            "in_ports": 0,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#90EE90",
+            "b_type": 0,
+            "io_edit": "none",
+            "fn_name": "slider",
+            "params": {
+                "min": 0.0,
+                "max": 2.0,
+                "value": 0.5
+            },
+            "external": false,
+            "flipped": false,
+            "name": "slider0"
+        },
+        {
+            "block_fn": "Knob",
+            "sid": 1,
+            "username": "Knob",
+            "coords_left": 100,
+            "coords_top": 270,
+            "coords_width": 100,
+            "coords_height": 86,
+            "coords_height_base": 86,
+            "in_ports": 0,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#90EE90",
+            "b_type": 0,
+            "io_edit": "none",
+            "fn_name": "knob",
+            "params": {
+                "min": 0.0,
+                "max": 2.0,
+                "value": 1.5
+            },
+            "external": false,
+            "flipped": false,
+            "name": "knob1"
+        },
+        {
+            "block_fn": "ManualSwitch",
+            "sid": 2,
+            "username": "Manual switch",
+            "coords_left": 320,
+            "coords_top": 193,
+            "coords_width": 90,
+            "coords_height": 80,
+            "coords_height_base": 80,
+            "in_ports": 2,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#FFA500",
+            "b_type": 2,
+            "io_edit": "none",
+            "fn_name": "manualswitch",
+            "params": {
+                "second": false
+            },
+            "external": false,
+            "flipped": false,
+            "name": "manualswitch2"
+        },
+        {
+            "block_fn": "TranFn",
+            "sid": 3,
+            "username": "Plant",
+            "coords_left": 520,
+            "coords_top": 283,
+            "coords_width": 104,
+            "coords_height": 66,
+            "coords_height_base": 66,
+            "in_ports": 1,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#DDA0DD",
+            "b_type": 1,
+            "io_edit": "none",
+            "fn_name": "tranfn",
+            "params": {
+                "numerator": [
+                    1.0
+                ],
+                "denominator": [
+                    1.0,
+                    1.0
+                ],
+                "init_conds": [
+                    0.0
+                ]
+            },
+            "external": false,
+            "flipped": false,
+            "name": "tranfn3"
+        },
+        {
+            "block_fn": "Scope",
+            "sid": 4,
+            "username": "Command and response",
+            "coords_left": 765,
+            "coords_top": 162,
+            "coords_width": 92,
+            "coords_height": 86,
+            "coords_height_base": 86,
+            "in_ports": 2,
+            "out_ports": 0,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#FFB6C1",
+            "b_type": 3,
+            "io_edit": "in",
+            "fn_name": "scope",
+            "params": {
+                "labels": "command,response"
+            },
+            "external": false,
+            "flipped": false,
+            "name": "scope4"
+        }
+    ],
+    "lines_data": [
+        {
+            "name": "line0",
+            "sid": 0,
+            "srcblock": "slider0",
+            "srcport": 0,
+            "dstblock": "manualswitch2",
+            "dstport": 0,
+            "points": [
+                [
+                    220,
+                    153
+                ],
+                [
+                    320,
+                    219
+                ]
+            ],
+            "cptr": 0,
+            "selected": false
+        },
+        {
+            "name": "line1",
+            "sid": 1,
+            "srcblock": "knob1",
+            "srcport": 0,
+            "dstblock": "manualswitch2",
+            "dstport": 1,
+            "points": [
+                [
+                    200,
+                    313
+                ],
+                [
+                    320,
+                    245
+                ]
+            ],
+            "cptr": 0,
+            "selected": false
+        },
+        {
+            "name": "line2",
+            "sid": 2,
+            "srcblock": "manualswitch2",
+            "srcport": 0,
+            "dstblock": "tranfn3",
+            "dstport": 0,
+            "points": [
+                [
+                    410,
+                    233
+                ],
+                [
+                    520,
+                    316
+                ]
+            ],
+            "cptr": 0,
+            "selected": false
+        },
+        {
+            "name": "line3",
+            "sid": 3,
+            "srcblock": "manualswitch2",
+            "srcport": 0,
+            "dstblock": "scope4",
+            "dstport": 0,
+            "points": [
+                [
+                    410,
+                    233
+                ],
+                [
+                    765,
+                    190
+                ]
+            ],
+            "cptr": 0,
+            "selected": false
+        },
+        {
+            "name": "line4",
+            "sid": 4,
+            "srcblock": "tranfn3",
+            "srcport": 0,
+            "dstblock": "scope4",
+            "dstport": 1,
+            "points": [
+                [
+                    624,
+                    316
+                ],
+                [
+                    765,
+                    218
+                ]
+            ],
+            "cptr": 0,
+            "selected": false
+        }
+    ],
+    "version": "2.0"
+}
