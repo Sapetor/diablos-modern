@@ -17,6 +17,9 @@ You can find detailed information about parameters and usage below.
 | [Sine](#sine) | Generates a Sinusoidal signal. |
 | [Step](#step) | Generates a Step function. |
 | [WaveGenerator](#wavegenerator) | Generates periodic waveforms (Sine, Square, Triangle, Sawtooth). |
+| [SystemIdentification](#systemidentification) | Fit a transfer function to recorded data. |
+| [SerialRead](#serialread) | Read the latest complete line from a serial device. |
+| [UDPReceive](#udpreceive) | Read the latest UDP message. |
 
 ---
 
@@ -295,5 +298,35 @@ whole experiment is reproducible from one master seed.
 | `seed` | int | `0` | RNG seed (0 = non-reproducible, nonzero = reproducible). |
 
 **Ports**: 0 In, 1 Out
+
+---
+
+### SystemIdentification
+
+Choose a CSV, NPZ, MAT or text file in `data_file`. Set `time_col`,
+`input_col` and `output_col` to the column names or zero-based indices.
+Choose `num_order` and `den_order` for the numerator and denominator of
+the continuous transfer function. Connect `model` and `measured` to a
+Scope to compare the fitted response with the recorded output.
+
+---
+
+### SerialRead
+
+Set `port` and `baudrate` to match the device. Each line must end with a
+newline and contain `width` numbers separated by commas or spaces.
+The `data` output holds `initial` until the first line arrives, then holds
+the last reading. The `fresh` output is 1 when a new line arrives and 0
+otherwise. Install `pyserial` in the Python environment running DiaBloS.
+
+---
+
+### UDPReceive
+
+Set `host` and `port` to the local listening address. Match `format` to
+the sender (`text` or little-endian `float64`) and set `width` to the
+number of values. The `data` output holds `initial` until the first packet
+arrives, then holds the latest reading. Check `fresh` to distinguish a new
+message from a held value. See [UDPSend](Sinks.md#udpsend).
 
 ---

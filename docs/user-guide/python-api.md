@@ -6,7 +6,7 @@ Scope signal back as a numpy array, together with the solver's diagnostics.
 The Monte Carlo, parameter sweep, trim and linearization tools from the
 **Analysis** menu are available on the same object.
 
-Install the engine with `pip install "git+https://github.com/Sapetor/diablos-modern.git"`
+Install the engine with `pip install "git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"`
 (numpy and scipy only; the `gui` extra, `"diablos-modern[gui] @ git+..."`, adds the
 application). From a source checkout, `pip install -e .` makes `diablos`
 importable everywhere.

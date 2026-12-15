@@ -4,6 +4,13 @@ All notable changes to DiaBloS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+For sampled feedback models, upgrade from v1.1.0 and rerun any simulation
+where a digital controller follows a zero-order hold. The controller now
+uses the current sample, removing an unintended one-period delay. The [timing regression test](tests/regression/test_sampled_loop_delay.py)
+compares the closed-loop response with exact discrete propagation.
+
 ### Interface
 - The toolbar shows the loaded diagram's duration and solver. F11 fits the diagram for presentation and restores the previous view on exit.
 - Short transfer functions appear on blocks. New wires route around intervening blocks when a direct curve would cross them.
@@ -14,7 +21,6 @@ All notable changes to DiaBloS will be documented in this file.
 - Linearization distinguishes internal and selected I/O stability. Defective imaginary-axis poles are unstable, and state-only analysis also works through `DSim.linearize()`.
 - Linearize & Analyze reports margins only for an explicitly selected SISO loop transfer. Multiple crossovers, wrapped phase, missing crossings and discrete frequency units are handled consistently.
 - Monte Carlo and parameter sweeps reject unknown targets and invalid numerical ranges before running. A two-dimensional sweep requires two distinct parameters.
-- A discrete controller after a zero-order hold now responds on the correct sample in feedback loops. This fixes an unintended extra period of delay in v1.1.0.
 - The interpreter holds a clocked source's initial output until the first scheduled update. This prevents early or missed draws when the simulation step is shorter than the sample period.
 
 ### Simulation and analysis

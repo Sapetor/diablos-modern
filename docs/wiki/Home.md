@@ -1,8 +1,7 @@
 # Block Reference
 
 Every block DiaBloS ships, grouped by the category it appears under in the
-palette. 96 block types are registered; one (`External`) is a disabled stub and
-is hidden from the palette.
+palette. Of the 101 registered block types, `External` is a disabled stub hidden from the palette.
 
 `scripts/audit_wiki_docs.py` checks these pages against `blocks/` and reports
 any block that has no entry here.
@@ -11,8 +10,8 @@ any block that has no entry here.
 
 | Category | Contents |
 |---|---|
-| **[Sources](Sources.md)** | Step, Ramp, Sine, Constant, Chirp, PRBS, Impulse, Noise, RandomSource, WaveGenerator, FromFile |
-| **[Sinks](Sinks.md)** | Scope, XYGraph, Display, FFT, Export, Assert, Term, AgentScope |
+| **[Sources](Sources.md)** | Step, Ramp, Sine, Constant, Chirp, PRBS, Impulse, Noise, RandomSource, WaveGenerator, FromFile, SystemIdentification, SerialRead, UDPReceive |
+| **[Sinks](Sinks.md)** | Scope, XYGraph, Display, FFT, Export, Assert, Term, AgentScope, SerialWrite, UDPSend |
 | **[Math](Math.md)** | Gain, MatrixGain, Sum, Product, SgProd, Abs, Exp, Deriv, MathFunction, Function, LookupTable1D/2D |
 | **[Control](Control.md)** | Integrator, PID, TranFn, StateSpace, Saturation, RateLimiter, Deadband, Hysteresis, delays, discrete and multi-rate blocks, LQR |
 | **[Logic](Logic.md)** | RelationalOperator, CompareToConstant, LogicalOperator |

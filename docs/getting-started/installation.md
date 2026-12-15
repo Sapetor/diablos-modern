@@ -1,22 +1,24 @@
 # Installation
 
-For current simulation features, install from GitHub with Python 3.10 or
-newer and Git. Choose one of the commands below in a virtual environment.
+[Download v1.2.0](https://github.com/Sapetor/diablos-modern/releases/tag/v1.2.0)
+for a [standalone desktop app](#prebuilt-apps). To install with Python 3.10+
+and Git, choose one of these commands in a virtual environment.
 
 ```bash
 # Desktop editor, analysis tools and Python API
-python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git"
+python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
 
 # Engine and Python API only
-python -m pip install "git+https://github.com/Sapetor/diablos-modern.git"
+python -m pip install "git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
 ```
 
 Launch the installed editor with `diablos` or see the
 [Python API](../user-guide/python-api.md) for headless use.
 
-!!! warning "Sampled feedback in v1.1.0"
-    A controller following a zero-order hold can act one sample late in this
-    release. Use the source installation above for the corrected timing.
+!!! note "Upgrading sampled feedback models"
+    Version 1.2.0 fixes a one-sample delay in v1.1.0. If a digital controller
+    follows a zero-order hold in your feedback loop, rerun the simulation
+    with v1.2.0 to obtain the corrected response.
 
 ## Prebuilt apps
 

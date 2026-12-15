@@ -14,6 +14,8 @@ You can find detailed information about parameters and usage below.
 | [Scope](#scope) | Oscilloscope / Plotter. |
 | [Term](#term) | Signal Terminator. |
 | [XYGraph](#xygraph) | XY Plotter. |
+| [SerialWrite](#serialwrite) | Write a line of values to a serial device. |
+| [UDPSend](#udpsend) | Send signal values in a UDP datagram. |
 
 ---
 
@@ -180,5 +182,23 @@ Multi-agent and swarm examples (consensus, flocking, Kuramoto on the plane).
 | `title` | string | `Agent trajectories` | Plot title. |
 
 **Ports**: 1 In, 0 Out
+
+---
+
+### SerialWrite
+
+Set `port` and `baudrate` to match the device. Each write sends the input
+as comma-separated numbers followed by a newline. Set `sampling_time` in
+seconds or use `-1` to write on every simulation step. A slow device can
+miss lines. Install `pyserial` in the Python environment running DiaBloS.
+
+---
+
+### UDPSend
+
+Set `host` and `port` to the destination. Choose `text` for comma-separated
+values or `float64` for little-endian doubles. Set `sampling_time` in seconds
+or use `-1` to send on every step. Match these settings to the receiver's
+address and format. See [UDPReceive](Sources.md#udpreceive).
 
 ---

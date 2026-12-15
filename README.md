@@ -23,22 +23,23 @@ Python notebook, a script, or a classroom demonstration.
 
 ## Install
 
-For the interface shown above, install from `main` with **Python 3.10+** and **Git**.
-Run these commands in a virtual environment.
+**[Download DiaBloS Modern v1.2.0](https://github.com/Sapetor/diablos-modern/releases/tag/v1.2.0)**
+
+[macOS · Apple Silicon](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-arm64.dmg) · [Windows · x64](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-windows-x64.zip) · [Linux · x86-64](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-linux-x86_64.tar.gz)
+
+The desktop apps include Python and are unsigned. See the [installation guide](docs/getting-started/installation.md)
+for platform instructions.
+
+**[What's new in v1.2.0](CHANGELOG.md)** · Sampled feedback now uses the current
+sample after a zero-order hold. If you used v1.1.0, rerun affected simulations
+to see the corrected timing.
+
+**Install with Python** · With Python 3.10+ and Git, run these commands in a virtual environment.
 
 ```bash
-python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@main"
+python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
 diablos
 ```
-
-**Prefer a desktop download?** [Releases](https://github.com/Sapetor/diablos-modern/releases)
-include unsigned apps for macOS (Apple Silicon), Windows (x64) and Linux (x86-64).
-See the [installation guide](docs/getting-started/installation.md) for platform instructions.
-
-> [!IMPORTANT]
-> **For sampled feedback, use `main`.** In v1.1.0, a digital controller following
-> a zero-order hold can act one sample late. The [timing regression test](tests/regression/test_sampled_loop_delay.py)
-> checks the fix against exact discrete propagation.
 
 ## Try the tank experiment
 
@@ -94,7 +95,7 @@ The engine needs only NumPy and SciPy. The desktop install already includes it.
 For a notebook or CI environment without Qt, install the engine alone.
 
 ```bash
-python -m pip install "git+https://github.com/Sapetor/diablos-modern.git@main"
+python -m pip install "git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
 ```
 
 This script loads the bundled example from the installation and reproduces the three readings above.

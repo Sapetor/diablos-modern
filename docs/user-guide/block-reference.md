@@ -13,7 +13,7 @@ For writing your own block, see the [Blocks API](../api/blocks.md) and the
 
 ## Sources
 
-11 blocks. Full parameter tables: [Sources](../wiki/Sources.md).
+14 blocks. [Sources and parameters](../wiki/Sources.md).
 
 | Block | In | Out | Description |
 |---|---|---|---|
@@ -25,8 +25,11 @@ For writing your own block, see the [Blocks API](../api/blocks.md) and the
 | [PRBS](../wiki/Sources.md#prbs) | 0 | 1 | Pseudo-Random Binary Sequence (PRBS). |
 | [Ramp](../wiki/Sources.md#ramp) | 0 | 1 | Generates a Linear Ramp signal. |
 | [RandomSource](../wiki/Sources.md#randomsource) | 0 | 1 | Random Source. |
+| [SerialRead](../wiki/Sources.md#serialread) | 0 | 2 | Read the latest complete line from a serial device. |
 | [Sine](../wiki/Sources.md#sine) | 0 | 1 | Generates a Sinusoidal signal. |
 | [Step](../wiki/Sources.md#step) | 0 | 1 | Generates a Step function. |
+| [SystemIdentification](../wiki/Sources.md#systemidentification) | 0 | 2 | Fit a transfer function to an input/output recording. |
+| [UDPReceive](../wiki/Sources.md#udpreceive) | 0 | 2 | Read the latest UDP message. |
 | [WaveGenerator](../wiki/Sources.md#wavegenerator) | 0 | 1 | Generates various waveforms. |
 
 ## Math
@@ -99,7 +102,7 @@ For writing your own block, see the [Blocks API](../api/blocks.md) and the
 
 ## Sinks
 
-8 blocks. Full parameter tables: [Sinks](../wiki/Sinks.md).
+10 blocks. [Sinks and parameters](../wiki/Sinks.md).
 
 | Block | In | Out | Description |
 |---|---|---|---|
@@ -109,7 +112,9 @@ For writing your own block, see the [Blocks API](../api/blocks.md) and the
 | [Export](../wiki/Sinks.md#export) | 1 | 0 | Data Export. |
 | [FFT](../wiki/Sinks.md#fft) | 1 | 0 | Spectrum Analyzer (FFT). |
 | [Scope](../wiki/Sinks.md#scope) | 1 | 0 | Oscilloscope / Plotter. |
+| [SerialWrite](../wiki/Sinks.md#serialwrite) | 1 | 0 | Write signal values to a serial device. |
 | [Term](../wiki/Sinks.md#term) | 1 | 0 | Signal Terminator. |
+| [UDPSend](../wiki/Sinks.md#udpsend) | 1 | 0 | Send signal values in a UDP datagram. |
 | [XYGraph](../wiki/Sinks.md#xygraph) | 2 | 0 | XY Plotter. |
 
 ## Analysis
