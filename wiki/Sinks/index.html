@@ -1284,6 +1284,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#serialwrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SerialWrite
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#udpsend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UDPSend
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2351,6 +2373,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#serialwrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SerialWrite
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#udpsend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UDPSend
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2418,6 +2462,14 @@
 <tr>
 <td><a href="#xygraph">XYGraph</a></td>
 <td>XY Plotter.</td>
+</tr>
+<tr>
+<td><a href="#serialwrite">SerialWrite</a></td>
+<td>Write a line of values to a serial device.</td>
+</tr>
+<tr>
+<td><a href="#udpsend">UDPSend</a></td>
+<td>Send signal values in a UDP datagram.</td>
 </tr>
 </tbody>
 </table>
@@ -2690,6 +2742,18 @@ Multi-agent and swarm examples (consensus, flocking, Kuramoto on the plane).</p>
 </tbody>
 </table>
 <p><strong>Ports</strong>: 1 In, 0 Out</p>
+<hr />
+<h3 id="serialwrite">SerialWrite<a class="headerlink" href="#serialwrite" title="Permanent link">&para;</a></h3>
+<p>Set <code>port</code> and <code>baudrate</code> to match the device. Each write sends the input
+as comma-separated numbers followed by a newline. Set <code>sampling_time</code> in
+seconds or use <code>-1</code> to write on every simulation step. A slow device can
+miss lines. Install <code>pyserial</code> in the Python environment running DiaBloS.</p>
+<hr />
+<h3 id="udpsend">UDPSend<a class="headerlink" href="#udpsend" title="Permanent link">&para;</a></h3>
+<p>Set <code>host</code> and <code>port</code> to the destination. Choose <code>text</code> for comma-separated
+values or <code>float64</code> for little-endian doubles. Set <code>sampling_time</code> in seconds
+or use <code>-1</code> to send on every step. Match these settings to the receiver's
+address and format. See <a href="../Sources/#udpreceive">UDPReceive</a>.</p>
 <hr />
 
 

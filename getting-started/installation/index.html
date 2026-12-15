@@ -2151,20 +2151,22 @@
 
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
-<p>For current simulation features, install from GitHub with Python 3.10 or
-newer and Git. Choose one of the commands below in a virtual environment.</p>
+<p><a href="https://github.com/Sapetor/diablos-modern/releases/tag/v1.2.0">Download v1.2.0</a>
+for a <a href="#prebuilt-apps">standalone desktop app</a>. To install with Python 3.10+
+and Git, choose one of these commands in a virtual environment.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Desktop editor, analysis tools and Python API</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git"</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Engine and Python API only</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"git+https://github.com/Sapetor/diablos-modern.git"</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"</span>
 </code></pre></div>
 <p>Launch the installed editor with <code>diablos</code> or see the
 <a href="../../user-guide/python-api/">Python API</a> for headless use.</p>
-<div class="admonition warning">
-<p class="admonition-title">Sampled feedback in v1.1.0</p>
-<p>A controller following a zero-order hold can act one sample late in this
-release. Use the source installation above for the corrected timing.</p>
+<div class="admonition note">
+<p class="admonition-title">Upgrading sampled feedback models</p>
+<p>Version 1.2.0 fixes a one-sample delay in v1.1.0. If a digital controller
+follows a zero-order hold in your feedback loop, rerun the simulation
+with v1.2.0 to obtain the corrected response.</p>
 </div>
 <h2 id="prebuilt-apps">Prebuilt apps<a class="headerlink" href="#prebuilt-apps" title="Permanent link">&para;</a></h2>
 <p>Every tagged release publishes three artifacts on the

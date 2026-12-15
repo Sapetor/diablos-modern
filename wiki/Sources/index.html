@@ -1357,6 +1357,39 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#systemidentification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SystemIdentification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#serialread" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SerialRead
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#udpreceive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UDPReceive
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2553,6 +2586,39 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#systemidentification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SystemIdentification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#serialread" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SerialRead
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#udpreceive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UDPReceive
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2632,6 +2698,18 @@
 <tr>
 <td><a href="#wavegenerator">WaveGenerator</a></td>
 <td>Generates periodic waveforms (Sine, Square, Triangle, Sawtooth).</td>
+</tr>
+<tr>
+<td><a href="#systemidentification">SystemIdentification</a></td>
+<td>Fit a transfer function to recorded data.</td>
+</tr>
+<tr>
+<td><a href="#serialread">SerialRead</a></td>
+<td>Read the latest complete line from a serial device.</td>
+</tr>
+<tr>
+<td><a href="#udpreceive">UDPReceive</a></td>
+<td>Read the latest UDP message.</td>
 </tr>
 </tbody>
 </table>
@@ -3162,6 +3240,27 @@ whole experiment is reproducible from one master seed.</p>
 </tbody>
 </table>
 <p><strong>Ports</strong>: 0 In, 1 Out</p>
+<hr />
+<h3 id="systemidentification">SystemIdentification<a class="headerlink" href="#systemidentification" title="Permanent link">&para;</a></h3>
+<p>Choose a CSV, NPZ, MAT or text file in <code>data_file</code>. Set <code>time_col</code>,
+<code>input_col</code> and <code>output_col</code> to the column names or zero-based indices.
+Choose <code>num_order</code> and <code>den_order</code> for the numerator and denominator of
+the continuous transfer function. Connect <code>model</code> and <code>measured</code> to a
+Scope to compare the fitted response with the recorded output.</p>
+<hr />
+<h3 id="serialread">SerialRead<a class="headerlink" href="#serialread" title="Permanent link">&para;</a></h3>
+<p>Set <code>port</code> and <code>baudrate</code> to match the device. Each line must end with a
+newline and contain <code>width</code> numbers separated by commas or spaces.
+The <code>data</code> output holds <code>initial</code> until the first line arrives, then holds
+the last reading. The <code>fresh</code> output is 1 when a new line arrives and 0
+otherwise. Install <code>pyserial</code> in the Python environment running DiaBloS.</p>
+<hr />
+<h3 id="udpreceive">UDPReceive<a class="headerlink" href="#udpreceive" title="Permanent link">&para;</a></h3>
+<p>Set <code>host</code> and <code>port</code> to the local listening address. Match <code>format</code> to
+the sender (<code>text</code> or little-endian <code>float64</code>) and set <code>width</code> to the
+number of values. The <code>data</code> output holds <code>initial</code> until the first packet
+arrives, then holds the latest reading. Check <code>fresh</code> to distinguish a new
+message from a held value. See <a href="../Sinks/#udpsend">UDPSend</a>.</p>
 <hr />
 
 

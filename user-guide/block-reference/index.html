@@ -2236,7 +2236,7 @@ against <code>blocks/</code>.</p>
 <p>For writing your own block, see the <a href="../../api/blocks/">Blocks API</a> and the
 <a href="../../DEVELOPER_GUIDE/">Developer Guide</a>.</p>
 <h2 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h2>
-<p>11 blocks. Full parameter tables: <a href="../../wiki/Sources/">Sources</a>.</p>
+<p>14 blocks. <a href="../../wiki/Sources/">Sources and parameters</a>.</p>
 <table>
 <thead>
 <tr>
@@ -2296,6 +2296,12 @@ against <code>blocks/</code>.</p>
 <td>Random Source.</td>
 </tr>
 <tr>
+<td><a href="../../wiki/Sources/#serialread">SerialRead</a></td>
+<td>0</td>
+<td>2</td>
+<td>Read the latest complete line from a serial device.</td>
+</tr>
+<tr>
 <td><a href="../../wiki/Sources/#sine">Sine</a></td>
 <td>0</td>
 <td>1</td>
@@ -2306,6 +2312,18 @@ against <code>blocks/</code>.</p>
 <td>0</td>
 <td>1</td>
 <td>Generates a Step function.</td>
+</tr>
+<tr>
+<td><a href="../../wiki/Sources/#systemidentification">SystemIdentification</a></td>
+<td>0</td>
+<td>2</td>
+<td>Fit a transfer function to an input/output recording.</td>
+</tr>
+<tr>
+<td><a href="../../wiki/Sources/#udpreceive">UDPReceive</a></td>
+<td>0</td>
+<td>2</td>
+<td>Read the latest UDP message.</td>
 </tr>
 <tr>
 <td><a href="../../wiki/Sources/#wavegenerator">WaveGenerator</a></td>
@@ -2612,7 +2630,7 @@ against <code>blocks/</code>.</p>
 </tbody>
 </table>
 <h2 id="sinks">Sinks<a class="headerlink" href="#sinks" title="Permanent link">&para;</a></h2>
-<p>8 blocks. Full parameter tables: <a href="../../wiki/Sinks/">Sinks</a>.</p>
+<p>10 blocks. <a href="../../wiki/Sinks/">Sinks and parameters</a>.</p>
 <table>
 <thead>
 <tr>
@@ -2660,10 +2678,22 @@ against <code>blocks/</code>.</p>
 <td>Oscilloscope / Plotter.</td>
 </tr>
 <tr>
+<td><a href="../../wiki/Sinks/#serialwrite">SerialWrite</a></td>
+<td>1</td>
+<td>0</td>
+<td>Write signal values to a serial device.</td>
+</tr>
+<tr>
 <td><a href="../../wiki/Sinks/#term">Term</a></td>
 <td>1</td>
 <td>0</td>
 <td>Signal Terminator.</td>
+</tr>
+<tr>
+<td><a href="../../wiki/Sinks/#udpsend">UDPSend</a></td>
+<td>1</td>
+<td>0</td>
+<td>Send signal values in a UDP datagram.</td>
 </tr>
 <tr>
 <td><a href="../../wiki/Sinks/#xygraph">XYGraph</a></td>
