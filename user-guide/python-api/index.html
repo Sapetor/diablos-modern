@@ -791,6 +791,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Analysis">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sampled-models-and-loop-margins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampled models and loop margins
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2067,6 +2084,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Analysis">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sampled-models-and-loop-margins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampled models and loop margins
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2238,6 +2272,21 @@ stability. With selected inputs and outputs, <code>is_bibo_stable</code> tests t
 reachable, observable dynamics. It is <code>None</code> for an inconclusive test or
 without an I/O selection. With multiple input channels, use the state-space
 matrices directly. The single-input <code>transfer_function</code> field is then <code>None</code>.</p>
+<h3 id="sampled-models-and-loop-margins">Sampled models and loop margins<a class="headerlink" href="#sampled-models-and-loop-margins" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">diablos.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">pi</span> <span class="o">=</span> <span class="n">load</span><span class="p">(</span><span class="s2">"examples/discrete_pi_zoh.diablos"</span><span class="p">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">closed</span> <span class="o">=</span> <span class="n">pi</span><span class="o">.</span><span class="n">linearize</span><span class="p">(</span><span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="s2">"step0"</span><span class="p">],</span> <span class="n">outputs</span><span class="o">=</span><span class="p">[</span><span class="s2">"tranfn4"</span><span class="p">],</span> <span class="n">sampled</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">opened</span> <span class="o">=</span> <span class="n">pi</span><span class="o">.</span><span class="n">linearize</span><span class="p">(</span><span class="n">sampled</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">loop_break</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">closed</span><span class="p">[</span><span class="s2">"sample_time"</span><span class="p">],</span> <span class="n">closed</span><span class="p">[</span><span class="s2">"eigenvalues"</span><span class="p">])</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">opened</span><span class="p">[</span><span class="s2">"loop_break"</span><span class="p">],</span> <span class="n">opened</span><span class="p">[</span><span class="s2">"transfer_function"</span><span class="p">])</span>
+</code></pre></div>
+<p><code>sampled=True</code> returns the one-period state transition and output matrices.
+Stability uses the unit circle. For multiple candidate returns, specify a
+junction and its zero-based input index, for example <code>loop_break=("sum1", 1)</code>.
+The probe replaces the input/output selection for this call. The returned
+transfer function includes the feedback sensor and uses the negative-feedback
+convention <code>1 + L</code>. See <a href="../analysis/#linearization">Linearization</a> for limits.</p>
 <p>Monte Carlo and sweep targets must name existing blocks and parameters.
 Use qualified names such as <code>Subsystem1/k</code> inside subsystems. Invalid
 targets, nonfinite or reversed uniform bounds, nonfinite sweep values and
@@ -2273,7 +2322,7 @@ bands, which need every trace. The result dictionaries are the ones the Analysis
 </tr>
 <tr>
 <td><code>ValueError</code></td>
-<td>bad arguments, or <code>linearize</code> on a diagram that does not compile or has no continuous states</td>
+<td>bad arguments, or <code>linearize</code> on a diagram that does not compile or has no states in the selected mode</td>
 </tr>
 </tbody>
 </table>

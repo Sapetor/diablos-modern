@@ -1078,6 +1078,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knob" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knob
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#noise" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1186,6 +1197,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slider
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2307,6 +2329,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knob" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knob
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#noise" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2415,6 +2448,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slider
+      
+    </span>
+  </a>
   
 </li>
       
@@ -2672,6 +2716,10 @@
 <td>Discrete impulse (Dirac delta approximation).</td>
 </tr>
 <tr>
+<td><a href="#knob">Knob</a></td>
+<td>Drag vertically to set a scalar output.</td>
+</tr>
+<tr>
 <td><a href="#noise">Noise</a></td>
 <td>White Noise Generator.</td>
 </tr>
@@ -2690,6 +2738,10 @@
 <tr>
 <td><a href="#sine">Sine</a></td>
 <td>Generates a Sinusoidal signal.</td>
+</tr>
+<tr>
+<td><a href="#slider">Slider</a></td>
+<td>Drag horizontally to set a scalar output.</td>
 </tr>
 <tr>
 <td><a href="#step">Step</a></td>
@@ -2741,6 +2793,41 @@ To create a vector, use [v1, v2, ...].</p>
 </tbody>
 </table>
 <p><strong>Ports</strong>: 0 In, 1 Out</p>
+<hr />
+<h3 id="knob">Knob<a class="headerlink" href="#knob" title="Permanent link">&para;</a></h3>
+<p>Drag vertically to set a scalar output. In <strong>Run in real-time</strong> mode, the simulation uses the
+updated value at the next computation step. Drag the edge to reposition
+the block. Try the <a href="../Examples/#live_controlsdiablos">live controls example</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>min</code></td>
+<td>float</td>
+<td><code>0.0</code></td>
+<td>Lower limit.</td>
+</tr>
+<tr>
+<td><code>max</code></td>
+<td>float</td>
+<td><code>1.0</code></td>
+<td>Upper limit, strictly larger than the lower limit.</td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td>float</td>
+<td><code>0.5</code></td>
+<td>Output clipped to the specified range.</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h3 id="noise">Noise<a class="headerlink" href="#noise" title="Permanent link">&para;</a></h3>
 <p>White Noise Generator.</p>
@@ -2922,6 +3009,41 @@ Standard test signal for frequency response analysis.</p>
 </tbody>
 </table>
 <p><strong>Ports</strong>: 0 In, 1 Out</p>
+<hr />
+<h3 id="slider">Slider<a class="headerlink" href="#slider" title="Permanent link">&para;</a></h3>
+<p>Drag horizontally to set a scalar output. In <strong>Run in real-time</strong> mode, the simulation uses the
+updated value at the next computation step. Drag the edge to reposition
+the block. Try the <a href="../Examples/#live_controlsdiablos">live controls example</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>min</code></td>
+<td>float</td>
+<td><code>0.0</code></td>
+<td>Lower limit.</td>
+</tr>
+<tr>
+<td><code>max</code></td>
+<td>float</td>
+<td><code>1.0</code></td>
+<td>Upper limit, strictly larger than the lower limit.</td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td>float</td>
+<td><code>0.5</code></td>
+<td>Output clipped to the specified range.</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h3 id="step">Step<a class="headerlink" href="#step" title="Permanent link">&para;</a></h3>
 <p>Generates a Step function.</p>

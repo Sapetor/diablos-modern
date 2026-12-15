@@ -3438,12 +3438,11 @@ the built-in defaults.)</p>
   not cost anything yet, and it says nothing on implicit or fixed-step runs.
   Above 64 states it only sees the largest-magnitude modes, so stiffness
   hidden behind faster oscillations goes unflagged.</li>
-<li><strong>Sampled diagrams cannot be linearized</strong>, even though they compile: the
-  linearizer calls <code>check_compilability(..., allow_discrete=False)</code>, because a
-  held output would linearize a sampled loop as open. The Python exporter keeps
-  refusing rated blocks too. The same flag refuses <code>TransportDelay</code>, which has
-  no finite-dimensional linearization (a Pade approximation would be the
-  route), and the exporter refuses it as well.</li>
+<li><strong>Sampled linearization</strong> requires a single clock. The continuous ODE
+  Jacobian alone would freeze the controller. With <code>sampled=True</code> the
+  <a href="../user-guide/analysis/#linearization">linearizer</a> differentiates a
+  complete transition with controller memory and plant states. Neither
+  mode supports transport delays.</li>
 <li><strong>One segment per <code>tau</code>.</strong> A compiled <code>TransportDelay</code> splits the solve at
   every <code>k * tau</code>, so a 1 ms delay over 10 s is 10^4 <code>solve_ivp</code> calls, and a
   zero-crossing guard trip in a diagram with delays ends the compiled run (the

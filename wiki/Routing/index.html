@@ -1285,6 +1285,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#manualswitch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ManualSwitch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#mux" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2273,6 +2284,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#manualswitch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ManualSwitch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#mux" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2470,6 +2492,10 @@
 <td>Subsystem input port.</td>
 </tr>
 <tr>
+<td><a href="#manualswitch">ManualSwitch</a></td>
+<td>Click to select one of two inputs.</td>
+</tr>
+<tr>
 <td><a href="#mux">Mux</a></td>
 <td>Multiplexer (Mux).</td>
 </tr>
@@ -2604,6 +2630,30 @@ When placed inside a subsystem, it creates an input port on the parent Subsystem
 Place inside a Subsystem to define external inputs.
 The port name (e.g., "In1", "In2") determines the label shown on the parent block.</p>
 <p><strong>Ports</strong>: 0 In, 1 Out</p>
+<hr />
+<h3 id="manualswitch">ManualSwitch<a class="headerlink" href="#manualswitch" title="Permanent link">&para;</a></h3>
+<p>Click the center of <strong>Manual Switch</strong> to select input A or B. The output
+passes the selected signal through unchanged. Use inputs of the same
+dimension. Enable <strong>Run in real-time</strong> to switch during a simulation.
+See the <a href="../Examples/#live_controlsdiablos">live controls example</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>second</code></td>
+<td>bool</td>
+<td><code>False</code></td>
+<td>Select input B when enabled, otherwise A.</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h3 id="mux">Mux<a class="headerlink" href="#mux" title="Permanent link">&para;</a></h3>
 <p>Multiplexer (Mux).</p>

@@ -2277,13 +2277,20 @@ diagram you are looking at.</p>
 <hr />
 <h2 id="linearization">Linearization<a class="headerlink" href="#linearization" title="Permanent link">&para;</a></h2>
 <p><strong>Analysis ▸ Linearize &amp; Analyze…</strong></p>
-<p>DiaBloS linearizes numerically, not symbolically: it compiles the diagram to its
-ODE right-hand side and takes finite differences of that. Nonlinear blocks —
-saturations, deadbands, lookup tables, <code>Function</code> expressions — are therefore
-included, linearized about the operating point rather than ignored.</p>
-<p>Linearization and trim require a continuous-time model. A diagram with a
-sampled controller can run on the hybrid solver, but taking an ODE Jacobian
-while holding the controller output fixed would omit the sampled feedback.</p>
+<p>For continuous models DiaBloS takes finite differences of the compiled ODE
+at the operating point. This includes nonlinear blocks such as saturations,
+deadbands, lookup tables and <code>Function</code> expressions. Trim is continuous only.</p>
+<p>For a digital controller, <strong>Sampled-data model (one common clock)</strong> computes
+the Jacobian of one complete period. It samples the current error, updates the
+controller, holds its output and integrates the plant to the next tick.
+Outputs correspond to the current tick. Exogenous inputs stay constant
+over the interval. The pole map includes the unit circle and the Bode sweep
+ends at the Nyquist frequency in rad/s. Exported models retain the period.</p>
+<p>This mode supports ZeroOrderHold, discrete transfer functions and state-space
+blocks, and rate-configured TranFn, StateSpace and PID blocks. Use one common
+clock. Transport delays, random blocks, sampled direct-feedthrough cycles and
+other sampled kernels are unsupported. A sampled PID uses its recurring update,
+so the special startup tick can differ from the linear model.</p>
 <p>Try <code>c01_tank_feedback</code>. Click <strong>ref</strong> in the preview to select the input,
 then <strong>tank</strong> to select the output. Leave the open-loop option off. This
 measures the closed-loop response from the reference to the liquid level.
@@ -2296,6 +2303,12 @@ both lists to study the internal states alone.</p>
 <li><strong>Outputs (signals)</strong> — which signals count as outputs <code>y</code></li>
 <li><strong>Find operating point (trim) first</strong> — solve for the equilibrium and
   linearize there instead of at the current state</li>
+<li><strong>Open feedback for margins</strong> — select a scalar return to a negative Sum
+  input or the measurement input of a PID. The analyzer identifies paths
+  that close a loop, opens only the chosen branch at its operating value
+  and includes the sensor in the return ratio. Other loops stay closed.
+  Stability, poles and responses now refer to the opened model. Choose
+  <strong>Analyze as wired</strong> for the original diagram.</li>
 <li><strong>Treat selected SISO transfer as open-loop L(s)</strong> — enable gain and phase
   margins only when the chosen input and output already describe the loop
   transfer for negative feedback. This option leaves the wiring intact.</li>
@@ -2350,6 +2363,11 @@ reports two kinds of stability for the continuous linearization.</p>
   can also be hidden from a particular input or output. Numerically
   ambiguous cases can give an inconclusive result.</li>
 </ul>
+<p>Try <code>discrete_pi_zoh.diablos</code>. Open the plant return to the error Sum.
+With a 0.1 s period the phase margin is about 37.1° at 1.27 rad/s and the
+gain margin is about 21 dB. The open loop has an integrator at <code>z = 1</code>.
+Choose <strong>Analyze as wired</strong> and verify that all three closed-loop poles
+are inside the unit circle.</p>
 <p>For example, select the open loop <code>L(s) = 10/(s+1)²</code> and enable margins.
 The phase margin is about 36.87° at 3 rad/s. With unity feedback connected,
 the reference-to-output response is <code>T(s) = 10/(s²+2s+11)</code>. Leave the

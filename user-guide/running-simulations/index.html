@@ -756,6 +756,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#adjust-controls-during-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adjust controls during a run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#solver-methods" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2316,6 +2327,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#adjust-controls-during-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adjust controls during a run
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#solver-methods" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2699,6 +2721,19 @@ diagram also saves its solver settings.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="adjust-controls-during-a-run">Adjust controls during a run<a class="headerlink" href="#adjust-controls-during-a-run" title="Permanent link">&para;</a></h3>
+<p>Open <code>examples/live_controls.diablos</code>. Enable <strong>Run in real-time</strong> and
+<strong>Enable Dynamic Plotting</strong> in Simulation Configuration and press <strong>F5</strong>.
+The scope shows the selected command and the response of a first-order plant.</p>
+<p><img alt="Slider and knob connected to the two inputs of a manual switch" src="../../images/examples/live_controls.png" /></p>
+<ul>
+<li>In <strong>Sources</strong>, drag a <strong>Slider</strong> horizontally or a <strong>Knob</strong> vertically.
+  Both produce scalar signals bounded by their <strong>min</strong> and <strong>max</strong> parameters.</li>
+<li>In <strong>Routing</strong>, click the center of a <strong>Manual Switch</strong> to select A or B.
+  A switch can also choose between two vector signals.</li>
+<li>Drag a block by the edge to reposition it. Each adjustment supports Undo.
+  Saving stores the final settings. A batch run uses fixed values for the entire run.</li>
+</ul>
 <h3 id="solver-methods">Solver methods<a class="headerlink" href="#solver-methods" title="Permanent link">&para;</a></h3>
 <p>Eight methods are offered, in this order:</p>
 <table>
@@ -2910,10 +2945,16 @@ the runs and traces you want to compare.</p>
    reaches and stays within the 2% band during these five seconds.</li>
 </ol>
 <p><img alt="Tank output and measured step metrics for three gains" src="../../images/compare-steps.png" /></p>
-<p>The calculation assumes the step starts at the first sample. Overshoot and
-the 2% band use the change from the initial value to the target. Settling
-time starts at the first sample and ends when all remaining samples are in
-the band. A dash means the trace did not settle or the metric is undefined.
+<p><strong>Step at (s)</strong> shows the time used for each trace. The inspector first uses
+the delay of an unambiguous upstream Step, including an off-grid delay.
+Without that information, it looks for one clean edge in a recorded reference
+named <code>ref</code>, <code>reference</code>, <code>setpoint</code>, <code>referencia</code> or <code>consigna</code>. An asterisk
+marks a fallback to the first sample. Enter an onset to override all selected
+traces, or return to <strong>Auto onset</strong> at the minimum of the time control.</p>
+<p>Overshoot and the 2% band use the change from the last pre-step sample to
+the target. For a step at the start of a run the first sample is the baseline.
+Settling time runs from the command to the first sample after which the output
+stays in the band. A dash means the trace did not settle or the metric is undefined.
 <strong>End error</strong> is the target minus the last sample. A longer run can change it.</p>
 <p><strong>Export CSV</strong> writes the selected traces. Traces sampled at the same times
 share a time column. Otherwise each trace has its own time and value columns.
