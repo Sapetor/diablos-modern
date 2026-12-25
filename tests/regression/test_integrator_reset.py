@@ -982,6 +982,85 @@ def test_a_masked_reset_runs_with_a_parameter_named_like_an_option(solver):
     assert inner.exec_params["init_conds"] == 2.0
 
 
+def _relay(b, src, upper, lower):
+    """``src`` -> Hysteresis h -> Integrator z, so z is the time h spent high."""
+    b.add_block(
+        "Hysteresis",
+        0,
+        0,
+        name="h",
+        params={"upper": upper, "lower": lower, "high": 1.0, "low": 0.0},
+    )
+    b.connect(src, 0, "h", 0)
+    _integrator(b, "z", "h", init_conds=0.0)
+
+
+def _sawtooth():
+    """x' = 1, reset to zero when it reaches 1."""
+    b = DiagramBuilder(sim_time=4.5, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    _constant(b, "level", -1.0)
+    b.add_block("Sum", 0, 0, name="excess", params={"sign": "++"})
+    _integrator(b, "x", "u", "excess", reset="rising", init_conds=0.0)
+    b.connect("x", 0, "excess", 0)
+    b.connect("level", 0, "excess", 1)
+    return b
+
+
+@pytest.mark.parametrize(
+    "upper, lower, high_time",
+    [
+        (0.8, 0.0, 0.8),  # reset exactly onto the lower threshold
+        (0.8, 0.2, 0.8),  # reset past it
+        (0.8, -0.5, 3.7),  # no threshold is passed at the reset
+        (1.0, 0.0, 0.0),  # both thresholds at the reset instant
+        (1.0, -0.5, 3.5),  # upper threshold reached at the reset instant
+    ],
+)
+@pytest.mark.parametrize("method", ADAPTIVE)
+def test_a_relay_follows_the_jump_of_a_reset(method, upper, lower, high_time):
+    b = _sawtooth()
+    _relay(b, "x", upper, lower)
+    _scope(b, "x", "h", "z")
+    r = from_builder(b).run(method=method)
+    assert r.engine == "compiled"
+    assert _trace(r, "z")[-1] == pytest.approx(high_time, abs=1e-7)
+    # The recorded relay output is that of a relay fed with the recorded input.
+    # The first sample after a reset is at 0.01, just above the value reset to.
+    # A sample on the upper threshold is on either side of the located instant.
+    x = _trace(r, "x")
+    level, expected = 0.0, []
+    for value in x:
+        level = 1.0 if value >= upper - 1e-9 else 0.0 if value <= lower + 0.011 else level
+        expected.append(level)
+    away = np.abs(x - upper) > 1e-6
+    np.testing.assert_array_equal(_trace(r, "h")[away], np.array(expected)[away])
+    interpreted = from_builder(b).run(solver="interpreter")
+    assert _trace(interpreted, "z")[-1] == pytest.approx(high_time, abs=0.1)
+
+
+def test_a_relay_on_the_velocity_of_the_ball():
+    """The impact takes the velocity from below -1 to above 1 at once."""
+    b = _ball(0.8)
+    _relay(b, "v", 1.0, -1.0)
+    _scope(b, "z")
+    r = from_builder(b).run(t=1.1)
+    t1 = np.sqrt(2.0 / G)
+    assert _trace(r, "z")[-1] == pytest.approx((0.8 * G * t1 + 1.0) / G, abs=1e-8)
+
+
+def test_a_relay_that_a_reset_flips_can_set_off_another_reset():
+    b = _sawtooth()
+    _relay(b, "x", 0.8, 0.0)
+    _constant(b, "one", 1.0)
+    _integrator(b, "w", "one", "h", reset="falling", init_conds=0.0)
+    _scope(b, "z", "w")
+    r = from_builder(b).run()
+    assert r.engine == "compiled"
+    assert _trace(r, "z")[-1] == pytest.approx(0.8, abs=1e-8)
+    assert _trace(r, "w")[-1] == pytest.approx(0.5, abs=1e-8)
+
+
 # --------------------------------------------------------------- refusals
 
 

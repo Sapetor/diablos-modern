@@ -140,7 +140,8 @@ def events_myblock(ctx):
 the compiled RHS; the runner never learns about individual block types. An
 `EventSpec` may also carry `on_event` (a discrete update applied at the root --
 this is how the relay latch flips), `on_start` (reconcile a mode with the
-initial condition), `direction`, `monotonic`, and `state_reset` (the update
+initial condition), `on_jump` (derive the mode again where a signal has jumped,
+see [Relays at a jump](#relays-at-a-jump)), `direction`, `monotonic`, and `state_reset` (the update
 writes the ODE state, see [State resets](#state-resets)).
 
 ### The restart algorithm
@@ -171,6 +172,19 @@ run). The step is therefore capped at the output `dt` whenever any registered
 event is non-monotonic. Pure time events (`Step`, `Ramp`) are marked monotonic
 and skip the cap, which keeps it away from the many diagrams whose only
 discontinuity is a step.
+
+### Relays at a jump
+
+The root finder sees a relay's input cross a threshold only inside a segment. An
+input that jumps between two segments (an Integrator is reset, a
+`ZeroOrderHold` takes a sample, another relay switches) can pass a threshold
+without a root. After every event and sample the solver therefore compares each
+`Hysteresis` input with both thresholds and sets the mode as the interpreter
+does: high at or above `upper`, low at or below `lower`, unchanged between them.
+At a state reset this happens twice, with the value before the reset and with
+the value after it. A sawtooth that is reset exactly when it reaches `upper`
+switches the relay to high, and then to low if the reset value is at or below
+`lower`. An output point at the instant of a reset shows the relay before it.
 
 ### The chattering guard
 

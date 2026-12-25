@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from diablos.core.api import from_builder
 from diablos.core.block_loader import load_blocks
 from diablos.core.diagram_builder import DiagramBuilder
 
@@ -590,3 +591,51 @@ def test_examples_agree_with_events_on_and_off(filename, qapp):
         assert np.max(np.abs(on - off)) < 1e-4 * scale, (
             "{}: events moved the trajectory far more than solver tolerance".format(filename)
         )
+
+
+class TestRelayAtAJump:
+    """A relay input that jumps between two segments has no root to locate."""
+
+    HIGH = {"upper": 0.6, "lower": -1.0, "high": 1.0, "low": 0.0}
+
+    def _high_time(self, b, source):
+        _add(b, "Integrator", "z", {"init_conds": 0.0})
+        _add(b, "Scope", "s", {"labels": "z"})
+        b.connect(source, 0, "z", 0)
+        b.connect("z", 0, "s", 0)
+        r = from_builder(b).run(t=2.0, dt=0.01)
+        assert r.engine == "compiled"
+        return np.ravel(next(iter(r.signals.values())))[-1]
+
+    def test_sampled_input(self, qapp):
+        """t sampled every 0.25 s first exceeds 0.6 at 0.75 s."""
+        b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)
+        _add(b, "Ramp", "ramp", {"slope": 1.0, "delay": 0.0})
+        _add(b, "ZeroOrderHold", "hold", {"sampling_time": 0.25})
+        _add(b, "Hysteresis", "relay", self.HIGH)
+        b.connect("ramp", 0, "hold", 0)
+        b.connect("hold", 0, "relay", 0)
+        assert self._high_time(b, "relay") == pytest.approx(1.25, abs=1e-7)
+
+    def test_relay_behind_a_relay(self, qapp):
+        """The first one switches at 0.6 s and its output is the input of the second."""
+        b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)
+        _add(b, "Ramp", "ramp", {"slope": 1.0, "delay": 0.0})
+        _add(b, "Hysteresis", "first", self.HIGH)
+        _add(b, "Hysteresis", "second", self.HIGH)
+        b.connect("ramp", 0, "first", 0)
+        b.connect("first", 0, "second", 0)
+        assert self._high_time(b, "second") == pytest.approx(1.4, abs=1e-7)
+
+    def test_several_relays_on_one_step(self, qapp):
+        """scipy reports one root, but the step takes both inputs past a threshold."""
+        b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)
+        _add(b, "Step", "step", {"value": 1.0, "delay": 0.5, "type": "up"})
+        _add(b, "Hysteresis", "first", self.HIGH)
+        _add(b, "Hysteresis", "second", self.HIGH)
+        _add(b, "Sum", "sum", {"sign": "++"})
+        b.connect("step", 0, "first", 0)
+        b.connect("step", 0, "second", 0)
+        b.connect("first", 0, "sum", 0)
+        b.connect("second", 0, "sum", 1)
+        assert self._high_time(b, "sum") == pytest.approx(3.0, abs=1e-7)

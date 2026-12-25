@@ -47,6 +47,12 @@ instant, a trigger that jumps at a ``Step``, at a sample instant or because of
 another reset) is found by comparing the trigger before and after the instant,
 and resets that accumulate (a bouncing ball coming to rest) stop the run with
 :class:`StateResetAccumulationError` instead of continuing without events.
+
+Latches at a jump
+-----------------
+A frozen latch flips at a root inside a segment. A signal that jumps between two
+segments (a state reset, a sample, a source edge) can pass a threshold without a
+root, so :class:`_Latches` derives every latch again from its input there.
 """
 
 import logging
@@ -128,6 +134,11 @@ class EventSpec:
             reconcile a discrete mode with the actual initial condition (a relay
             whose input already sits past a threshold starts latched, not at its
             nominal default).
+        on_jump: Optional ``(t, y, signals, switched) -> bool`` for a discrete
+            mode, run after every instant at which signals may have jumped. It
+            derives the mode from the present input and returns True when that
+            changed it. ``switched`` is True when ``on_event`` has just set the
+            mode and no jump is known to have followed.
         monotonic: True when ``g`` is monotonic in ``t`` and so cannot change
             sign twice inside one step -- a pure time event like a Step edge
             (``t - delay``).  ``solve_ivp`` only compares event signs at
@@ -150,6 +161,7 @@ class EventSpec:
     direction: float = 0.0
     on_event: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     on_start: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
+    on_jump: Optional[Callable[[float, np.ndarray, Dict[str, Any], bool], bool]] = None
     monotonic: bool = False
     state_reset: bool = False
     feedback: bool = True
@@ -308,6 +320,36 @@ def _reset_failure(spec: EventSpec, t: float, error: Exception) -> StateResetErr
     )
 
 
+def _includes(specs, spec: EventSpec) -> bool:
+    """Whether ``spec`` itself (not an equal one) is in ``specs``."""
+    return any(spec is other for other in specs)
+
+
+class _Latches:
+    """The frozen latches of one run, re-derived where the signals jump."""
+
+    def __init__(self, specs: List[EventSpec], cache: "_SignalCache"):
+        # Execution order, so a latch that feeds another one settles first.
+        self._specs = [spec for spec in specs if spec.on_jump is not None]
+        self._cache = cache
+
+    def settle(self, t: float, y, switched=()) -> List[EventSpec]:
+        """Run the ``on_jump`` hooks at ``(t, y)``; return the specs whose mode changed.
+
+        ``switched`` are the specs that fired at this instant.
+        """
+        changed = []
+        for spec in self._specs:
+            try:
+                signals = self._cache.signals(t, y)
+                if spec.on_jump(t, y, signals, _includes(switched, spec)):
+                    changed.append(spec)
+                    self._cache.invalidate()
+            except Exception:  # noqa: BLE001 - a latch update must not abort the run
+                logger.debug("Latch %s could not be updated at t=%s", spec.name, t, exc_info=True)
+        return changed
+
+
 class _StateResets:
     """Edge bookkeeping for the ``state_reset`` events of one run.
 
@@ -317,9 +359,10 @@ class _StateResets:
     both sides of every split, and an unreported edge gets its reset there.
     """
 
-    def __init__(self, specs: List[EventSpec], cache: "_SignalCache", span: float):
+    def __init__(self, specs: List[EventSpec], cache: "_SignalCache", span: float, latches=None):
         self._specs = specs
         self._cache = cache
+        self._latches = latches or _Latches([], cache)
         self._span = span
         # Reset times per (spec, trigger level after the edge).
         self._times: Dict[Tuple[int, bool], List[float]] = {}
@@ -343,16 +386,6 @@ class _StateResets:
             if was != now and (spec.direction == 0 or (spec.direction > 0) == now)
         ]
 
-    def around(self, flow, t_event: float, t_start: float, nudge: float):
-        """Trigger levels just before and just after a root, along the pre-event ``flow``.
-
-        ``t_start`` is the start of the segment the root ended; the first probe
-        does not go behind it.
-        """
-        back = max(t_event - nudge, min(t_start, t_event))
-        ahead = _nudged(t_event, nudge)
-        return self.levels(back, flow(back)), self.levels(ahead, flow(ahead))
-
     def after_sample(self, fired, before, after, sampled) -> List[EventSpec]:
         """Resets due when a sample was taken at the same instant as a root.
 
@@ -365,25 +398,29 @@ class _StateResets:
             for spec, was, old, new in zip(self._specs, before, after, sampled)
             if old != was and new == was
         ]
-        kept = [s for s in fired if s.state_reset and not any(s is t for t in taken_back)]
-        return kept + [s for s in self.edges(before, sampled) if not any(s is k for k in kept)]
+        kept = [s for s in fired if s.state_reset and not _includes(taken_back, s)]
+        return kept + [s for s in self.edges(before, sampled) if not _includes(kept, s)]
 
-    def settle(self, before: List[bool], t: float, y) -> Tuple[np.ndarray, List[EventSpec]]:
+    def settle(
+        self, before: List[bool], t: float, y, switched=()
+    ) -> Tuple[np.ndarray, List[EventSpec]]:
         """Apply the resets set off by a jump from the ``before`` levels to ``(t, y)``.
 
-        Each round's resets may move other triggers, so this repeats until no
-        trigger has an edge. Returns the settled state and every spec applied.
+        Each round's resets may move latches and other triggers, so this repeats
+        until no trigger has an edge. Returns the settled state and every spec
+        applied, latches included. ``switched`` is for :meth:`_Latches.settle`.
         """
         y = np.array(y, dtype=float)
         applied: List[EventSpec] = []
         for _ in range(RESET_CASCADE_LIMIT):
+            applied.extend(self._latches.settle(t, y, switched))
             now = self.levels(t, y)
             hit = self.edges(before, now)
             if not hit:
                 return y, applied
             _apply_discrete_updates(hit, t, y, self._cache)
             applied.extend(hit)
-            before = now
+            before, switched = now, ()
         names = ", ".join(sorted({spec.block for spec in hit}))
         raise StateResetAccumulationError(
             hit[0].block,
@@ -394,7 +431,7 @@ class _StateResets:
         """``(index, fired level)`` of the fired specs whose trigger stayed on that level."""
         out = []
         for i, spec in enumerate(self._specs):
-            if any(spec is other for other in fired):
+            if _includes(fired, spec):
                 level = spec.direction > 0 if spec.direction else not before[i]
                 if levels[i] == level:
                     out.append((i, level))
@@ -412,7 +449,7 @@ class _StateResets:
         its edges look like.
         """
         for i, spec in enumerate(self._specs):
-            if any(spec is other for other in fired):
+            if _includes(fired, spec):
                 level = spec.direction > 0 if spec.direction else not before[i]
                 times = self._times.setdefault((i, level), [])
                 times.append(t_event)
@@ -631,7 +668,9 @@ def solve_with_events(
     followed by ``_finish_fixed_step``.  With ``state_reset`` specs present,
     :class:`_StateResets` also looks for reset edges at every segment boundary,
     a sample instant or grid point that shares the root's instant (within the
-    minimum separation) takes the state from before the reset, and a guard trip raises instead of finishing without events.
+    minimum separation) takes the state from before the reset, and a guard trip
+    raises instead of finishing without events.  :class:`_Latches` updates the
+    latches at the same boundaries, before and after a reset.
 
     Args:
         model_func: Compiled RHS with an ``.evaluate(t, y)`` attribute (see
@@ -717,21 +756,30 @@ def solve_with_events(
         cache.invalidate()
         _reset_latches(mode_states)
         _seed_modes(specs, cache, t0, y0)
+    latches = _Latches(specs, cache)
+    latches.settle(t0, y0)  # one behind another latch was seeded with that one's old mode
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
     reset_specs = [spec for spec in specs if spec.state_reset]
-    resets = _StateResets(reset_specs, cache, span) if reset_specs else None
+    resets = _StateResets(reset_specs, cache, span, latches) if reset_specs else None
     other_events = [g for g, spec in zip(event_callables, specs) if not spec.state_reset]
 
     def take_sample(t_hit, t, y):
         """Sample-instant updates due at ``t_hit``, applied to the state at ``t``."""
         before = resets.levels(t, y) if resets else None
         _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, y)
+        # With events off the latches update themselves.
+        flipped = latches.settle(t, y) if loop.events_active else []
+        if flipped:
+            result.mode_history[-1] = (float(t_hit), _snapshot_modes(mode_states))
         if not resets:
             return y
         y, applied = resets.settle(before, t, y)
         if applied:
-            _record_event(result, mode_states, t, applied)
+            _record_event(result, mode_states, t, flipped + applied)
+            # The output at t itself is from before the reset.
+            modes = result.mode_history.pop()[1]
+            result.mode_history.append((float(np.nextafter(t, np.inf)), modes))
         return y
 
     def climb_out(before, fired) -> bool:
@@ -750,6 +798,8 @@ def solve_with_events(
                 loop.idx += 1
             y_up, applied = resets.settle(resets.levels(t, y), t_up, y_up)
             result.event_log[-1][1].extend(spec.name for spec in applied)
+            if any(not spec.state_reset for spec in applied):
+                result.mode_history.append((float(t_up), _snapshot_modes(mode_states)))
             loop.t_start, loop.y_start = t_up, y_up
         cache.invalidate()
         return t_up > t
@@ -819,27 +869,41 @@ def solve_with_events(
         t_restart = t_event
         if resets:
             flow = _linear_flow(model_func, t_event, y_event)
-            before, after = resets.around(flow, t_event, loop.t_start, nudge)
-            fired += [s for s in resets.edges(before, after) if not any(s is f for f in fired)]
+            back = max(t_event - nudge, min(loop.t_start, t_event))
+            t_after = _nudged(t_event, nudge)
+            before = resets.levels(back, flow(back))
+            # Latches first, along the flow before the reset: they pass their
+            # output on within the instant, as on the interpreter.
+            switched = [s for s in fired if not s.state_reset]
+            due = [s for s in fired if s.state_reset]
+            if switched:
+                _apply_discrete_updates(switched, t_event, y_event, cache)
+            flipped = latches.settle(t_after, flow(t_after), switched)
+            after = resets.levels(t_after, flow(t_after))
+            due += [s for s in resets.edges(before, after) if not _includes(due, s)]
             # The root is located to rounding, on either side of a sample
             # instant or grid point it coincides with. Both take the value
             # before the reset, whichever side it is.
-            same_instant = max(t_event + min_separation, _nudged(t_event, nudge))
+            same_instant = max(t_event + min_separation, t_after)
             if bp_i < bps.size and bps[bp_i] <= same_instant:
-                latches = [s for s in fired if not s.state_reset]
-                _apply_discrete_updates(latches, t_event, y_event, cache)
                 while bp_i < bps.size and bps[bp_i] <= same_instant:
                     t_hit = float(bps[bp_i])
                     _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, flow(t_hit))
                     t_restart = max(t_restart, t_hit)
                     bp_i += 1
-                t_after = max(t_restart, _nudged(t_event, nudge))
+                t_after = max(t_restart, t_after)
+                flipped += latches.settle(t_after, flow(t_after), switched)
                 sampled = resets.levels(t_after, flow(t_after))
-                due = resets.after_sample(fired, before, after, sampled)
+                due = resets.after_sample(due, before, after, sampled)
+                after = sampled
+            modes_before_reset = _snapshot_modes(mode_states)
+            flipped_by_reset = []
+            if due:
                 _apply_discrete_updates(due, t_event, y_event, cache)
-                fired, after = latches + due, sampled
-            else:
-                _apply_discrete_updates(fired, t_event, y_event, cache)
+                # At the reset value itself; the restart point is past it.
+                flipped_by_reset = latches.settle(t_after, y_event)
+            fired = switched + [s for s in flipped if not _includes(switched, s)] + due
+            fired += [s for s in flipped_by_reset if not _includes(fired, s)]
         else:
             _apply_discrete_updates(fired, t_event, y_event, cache)
         _record_event(result, mode_states, t_event, fired)
@@ -847,9 +911,16 @@ def solve_with_events(
         loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge, t_restart)
         cache.invalidate()
 
-        if resets:
-            loop.y_start, applied = resets.settle(after, loop.t_start, loop.y_start)
-            late = [s for s in applied if not any(s is f for f in fired)]
+        if not resets:
+            flipped = latches.settle(loop.t_start, loop.y_start, fired)
+            if flipped:
+                result.event_log[-1][1].extend(spec.name for spec in flipped)
+                result.mode_history[-1] = (float(t_event), _snapshot_modes(mode_states))
+        else:
+            loop.y_start, applied = resets.settle(
+                after, loop.t_start, loop.y_start, () if due else switched
+            )
+            late = [s for s in applied if not _includes(fired, s)]
             result.event_log[-1][1].extend(spec.name for spec in late)
             fired += late
             if result.guard_tripped:
@@ -859,6 +930,11 @@ def solve_with_events(
             while loop.idx < n_points and t_eval[loop.idx] <= fill_to:
                 result.y[:, loop.idx] = flow(t_eval[loop.idx])
                 loop.idx += 1
+            if flipped_by_reset or any(not s.state_reset for s in applied):
+                # The outputs up to fill_to are from before the reset.
+                result.mode_history[-1] = (float(t_event), modes_before_reset)
+                t_modes = float(np.nextafter(fill_to, np.inf)) if was_reset else float(t_event)
+                result.mode_history.append((t_modes, _snapshot_modes(mode_states)))
             if was_reset:
                 resets.check_accumulation(t_event, before, fired, loop.t_start, loop.y_start)
                 if not climb_out(before, fired):
@@ -1375,9 +1451,9 @@ def _resolve_event(sol, specs, min_separation, y_fallback):
 
     scipy stops at the first terminal root and reports only that one, even when
     a second event function has the same root. For a kink that costs nothing
-    (the solver restarts there anyway); a latch update may come one restart
-    late. State resets are not allowed to be missed, so ``_StateResets.around``
-    looks for the others.
+    (the solver restarts there anyway). A missed latch or state reset gives a
+    wrong trajectory, so the caller looks for those itself (``_Latches``,
+    ``_StateResets``).
     """
     t_event = None
     y_event = None

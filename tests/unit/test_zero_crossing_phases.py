@@ -535,6 +535,40 @@ class TestStateResetSpecs:
         time = float(str(e.value).split("t=")[1].split()[0])
         assert np.isclose(time, 3 * np.sqrt(2 / 9.81), atol=1e-5)
 
+    @pytest.mark.parametrize("latch_first", [True, False])
+    def test_a_latch_at_the_root_of_a_reset_switches_whichever_is_reported(self, latch_first):
+        """x' = 1, reset to 0 at x = 1, where a latch also switches; scipy reports one root."""
+        latch = {"mode": 0.0, "init": 0.0, "event_driven": True}
+        asked = []
+
+        def follow(t, y, s, switched):
+            asked.append(switched)
+            before = latch["mode"]
+            if s["x"] >= 1.0:
+                latch["mode"] = 1.0
+            return latch["mode"] != before
+
+        latch_spec = _spec(
+            "latch",
+            func=lambda t, y, s: s["x"] - 1.0,
+            on_event=lambda t, y, s: latch.update(mode=1.0 - latch["mode"]),
+            on_jump=follow,
+        )
+        reset_spec = _spec(
+            "reset",
+            func=lambda t, y, s: s["x"] - 1.0,
+            direction=1,
+            on_event=lambda t, y, s: y.fill(0.0),
+            state_reset=True,
+        )
+        specs = [latch_spec, reset_spec] if latch_first else [reset_spec, latch_spec]
+        res = self._solve(specs, tf=1.5, mode_states=[latch])
+        assert latch["mode"] == 1.0
+        assert res.n_events == 1
+        assert sorted(res.event_log[0][1]) == ["Blk:latch", "Blk:reset"]
+        assert np.isclose(res.y[0, -1], 0.5)
+        assert (True in asked) is latch_first
+
     @staticmethod
     def _sampled_ramp(specs_for, tf):
         """x' = 1 with x sampled into ``held`` at t = 1, where ``x - 1`` crosses zero.

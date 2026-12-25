@@ -160,6 +160,14 @@ palette sideways shift, test isolation from the real QSettings store,
   (`src/diablos/core/engine/compiler_kernels/sources.py`) runs `down`, `pulse`
   and `constant` as an up step at `delay`; the interpreter honours them. Found
   while testing pulse triggers for the state reset.
+- [ ] **Compiled `Hysteresis` with `upper == lower` does not chatter.** In
+  z' = -sign(z) the relay switches once at z = 0 and then stays in that mode:
+  z(3) = -2 from z(0) = -1, while the interpreter gives 0. The restart point is
+  already back on the old side of the threshold, so no further crossing exists
+  and the chattering guard never trips. Same result before the state-reset work.
+  Deriving the mode again after such a switch (`_follow_jump` in
+  `src/diablos/core/engine/compiler_kernels/nonlinear.py` skips it) needs a rule
+  for a restart value that is on the old side only by rounding.
 - [x] **pyqtgraph teardown segfault** in the Linearize & Analyze window
   (2026-10-10). `LinearizationResultWindow` now deletes itself on close and
   tears its plots down first in `closeEvent` (`PlotWidget.close()` takes the

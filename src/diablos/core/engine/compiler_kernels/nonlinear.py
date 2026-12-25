@@ -319,6 +319,15 @@ def events_hysteresis(ctx):
         elif u <= lower:
             _latch["mode"] = low_val
 
+    def _follow_jump(t, y, signals, switched, _latch=latch):
+        if switched and upper <= lower:
+            # Without a band the input is still at the threshold, on a side
+            # that depends on rounding.
+            return False
+        mode = _latch["mode"]
+        _seed(t, y, signals)
+        return _latch["mode"] != mode
+
     return [
         EventSpec(
             block=ctx.b_name,
@@ -327,5 +336,6 @@ def events_hysteresis(ctx):
             direction=0.0,
             on_event=_switch,
             on_start=_seed,
+            on_jump=_follow_jump,
         )
     ]
