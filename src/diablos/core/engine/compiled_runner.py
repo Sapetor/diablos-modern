@@ -34,6 +34,7 @@ from diablos.core.engine.compiler_kernels.discrete import (
     prepare_sampled_run,
     sample_update,
 )
+from diablos.core.engine.user_states import is_strictly_proper_user_block, is_user_dblock
 from diablos.core.engine.solver_diagnostics import (
     estimate_stiffness,
     format_diagnostics_for_log,
@@ -293,9 +294,13 @@ def replay_has_feedthrough(block, block_matrices) -> bool:
     """
     fn = canonical_fn(getattr(block, "block_fn", ""))
 
-    if fn == "Integrator" or is_sampled_block(block) or is_delay_block(block):
+    if is_sampled_block(block) or is_delay_block(block):
         # A sampled block's output between instants is its held value; a
         # transport delay's is recorded history.
+        return False
+    if is_user_dblock(block):
+        return not is_strictly_proper_user_block(block)
+    if fn == "Integrator":
         return False
     if fn not in ("TransferFcn", "StateSpace"):
         return True
@@ -382,8 +387,9 @@ def replay_compiled_signals(engine, sol, current_blocks, current_lines, state_ma
 
     The compiled solver returns only the ODE state trajectory; this
     post-solve 'replay' reconstructs every block's output from it. Blocks
-    in _KERNEL_REPLAY_FNS reuse their compiled kernel executor (one source
-    of truth for the output math); the rest go through
+    in _KERNEL_REPLAY_FNS, and user blocks with ODE states, reuse their
+    compiled kernel executor (one source of truth for the output math; a user
+    block's ``execute()`` would integrate again); the rest go through
     :data:`diablos.core.engine.replay_handlers.REPLAY_HANDLERS` or, unlisted, their
     own ``execute()``. Mutates each Scope / FieldScope block's exec_params.
     """
@@ -395,6 +401,7 @@ def replay_compiled_signals(engine, sol, current_blocks, current_lines, state_ma
     sorted_blocks = _replay_order(current_blocks, current_lines, block_matrices, loop_names)
     inputs_by_dst = _connections_by_destination(current_lines)
     fn_by_name = {b.name: canonical_fn(b.block_fn) for b in sorted_blocks}
+    user_state_names = {b.name for b in sorted_blocks if b.name in state_map and is_user_dblock(b)}
 
     # block_executors was populated by compile_system; pure kernels never
     # write the scratch dy vector.
@@ -447,7 +454,10 @@ def replay_compiled_signals(engine, sol, current_blocks, current_lines, state_ma
             # A rated TranFn/PID/... replays from its sampled holder, like the
             # discrete blocks, not through its continuous handler.
             kernel_replay = (
-                fn in _KERNEL_REPLAY_FNS or is_sampled_block(block) or is_delay_block(block)
+                fn in _KERNEL_REPLAY_FNS
+                or is_sampled_block(block)
+                or is_delay_block(block)
+                or b_name in user_state_names
             )
             executor = block_executors.get(b_name) if kernel_replay else None
             if executor is not None:

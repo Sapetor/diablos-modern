@@ -21,9 +21,14 @@ from diablos.core.engine.compiler_kernels.discrete import (
     STOCHASTIC_FNS,
     build_sampled,
     is_sampled_block,
+    sample_rate,
 )
 from diablos.core.engine.block_params import runtime_params
-from diablos.core.user_blocks import is_user_block
+from diablos.core.engine.user_states import (
+    is_strictly_proper_user_block,
+    is_user_dblock,
+    user_initial_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +206,15 @@ STATE_ALLOCATORS = {
 }
 
 
+def _alloc_user_block(block, p):
+    """Allocator for a user block: whatever ``continuous_states()`` declares.
+
+    Never the allocator of a built-in that shares its canonical name.
+    """
+    x0 = user_initial_state(block)
+    return (0, np.zeros(0), None) if x0 is None else (x0.size, x0, None)
+
+
 def _allocate_states(blocks) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, tuple], np.ndarray]:
     """Lay the ODE state vector out block by block, in ``blocks`` order.
 
@@ -214,7 +228,7 @@ def _allocate_states(blocks) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, tupl
     next_idx = 0
     for block in blocks:
         fn = canonical_fn(block.block_fn)
-        allocator = STATE_ALLOCATORS.get(fn)
+        allocator = _alloc_user_block if is_user_dblock(block) else STATE_ALLOCATORS.get(fn)
         # A rated TranFn/PID/Integrator holds its state in its sampled holder,
         # advanced by its own execute() at each instant, not in the ODE.
         if allocator is None or is_sampled_block(block):
@@ -224,6 +238,8 @@ def _allocate_states(blocks) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, tupl
         except Exception as e:
             logger.error(f"Failed to compile {fn} {block.name}: {e}")
             raise
+        if allocator is _alloc_user_block and size == 0:
+            continue  # an algebraic user block
         state_map[block.name] = (next_idx, size)
         if matrices is not None:
             block_matrices[block.name] = matrices
@@ -238,9 +254,10 @@ def _allocate_states(blocks) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, tupl
 #   (b) middle          -- algebraic blocks AND D!=0 state blocks (their output
 #                          C*x + D*u needs this step's input), in topological
 #                          order;
-#   (c) D=0 state blocks -- strictly proper TFs, Integrator, RateLimiter, PDEs.
-#                          Their output C*x is pre-populated exactly, so they
-#                          run last and their derivatives see final inputs.
+#   (c) D=0 state blocks -- strictly proper TFs, Integrator, RateLimiter, PDEs,
+#                          and user blocks with states and direct_feedthrough
+#                          False. Their output is pre-populated exactly, so
+#                          they run last and their derivatives see final inputs.
 # Both sets hold canonical spellings only (canonical_fn is the one normalizer).
 SOURCE_FNS = frozenset(
     {
@@ -280,6 +297,8 @@ STATE_FNS = frozenset(
 
 def _is_d0_state_block(block, fn: str, block_matrices) -> bool:
     """True if ``block`` is a state block with D=0 (safe to pre-populate)."""
+    if is_user_dblock(block):
+        return is_strictly_proper_user_block(block)
     if fn not in STATE_FNS:
         return False
     if block.name in block_matrices:
@@ -415,9 +434,10 @@ def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
 
 
 def _state_output_preloads(state_map, block_matrices, d0_names):
-    """``(name, start, size, C)`` for every D=0 state block; ``C`` is None for
-    an Integrator (output = state). D!=0 blocks run in the middle group and
-    are deliberately absent."""
+    """``(name, start, size, C)`` for every built-in D=0 state block; ``C`` is
+    None for an Integrator (output = state). D!=0 blocks run in the middle
+    group and are deliberately absent, and a user block computes its own output
+    (see ``_strictly_proper_user_executor``)."""
     preloads = []
     for b_name, (start, size) in state_map.items():
         if b_name not in d0_names:
@@ -427,13 +447,51 @@ def _state_output_preloads(state_map, block_matrices, d0_names):
     return preloads
 
 
-def _make_model_func(execution_sequence, n_sources: int, state_output_preloads):
+def _strictly_proper_user_executor(block, executor):
+    """``executor`` of a D=0 user block, checked in its final, last-group call.
+
+    The first call of an evaluation (the preload) publishes the outputs before
+    the inputs exist, and downstream blocks read those values. If the kernel
+    reads its input in an output equation, contrary to its
+    ``direct_feedthrough = False``, the call with the real inputs gives another
+    output, and everything downstream has used a wrong one. Raise then.
+    """
+    name = block.name
+    n_out = max(1, int(getattr(block, "out_ports", 1) or 1))
+    keys = [name] + [f"{name}_out{port}" for port in range(1, n_out)]
+
+    def exec_checked(t, y, dy_vec, signals):
+        preloaded = [signals.get(key) for key in keys]
+        executor(t, y, dy_vec, signals)
+        for key, old in zip(keys, preloaded):
+            new = signals.get(key)
+            if new is old or (
+                old is not None
+                and new is not None
+                and np.array_equal(
+                    np.asarray(old, dtype=float), np.asarray(new, dtype=float), equal_nan=True
+                )
+            ):
+                continue
+            raise ValueError(
+                f"{name} ({block.block_fn}) declares direct_feedthrough = False, but its "
+                f"kernel's output depends on its input (t={t:.6g}). Remove the declaration "
+                "or compute the output from the states only."
+            )
+
+    return exec_checked
+
+
+def _make_model_func(execution_sequence, n_sources: int, state_output_preloads, user_preloads=()):
     """Build the ODE right-hand side ``f(t, y) -> dy`` over the compiled executors.
 
     ``execution_sequence`` is sources-first, so it is split at ``n_sources``:
     a linearization helper can override input-source signals *after* the
     sources run but *before* downstream/state blocks consume them, without
-    disturbing normal solves. The richer ``evaluate`` is exposed as an
+    disturbing normal solves. ``user_preloads`` are the executors of the D=0
+    user blocks: each runs once up front for its outputs, and the derivatives
+    it writes then, from missing inputs, are overwritten when it runs again at
+    the end of the sequence. The richer ``evaluate`` is exposed as an
     attribute so the ``compile_system`` return contract stays unchanged.
     """
 
@@ -451,6 +509,8 @@ def _make_model_func(execution_sequence, n_sources: int, state_output_preloads):
                 signals[b_name] = out.item() if out.size == 1 else out.flatten()
             else:
                 signals[b_name] = y[start] if size == 1 else y[start : start + size]
+        for exec_fn in user_preloads:
+            exec_fn(t, y, dy_vec, signals)
 
         for exec_fn in execution_sequence[:n_sources]:
             exec_fn(t, y, dy_vec, signals)
@@ -610,8 +670,8 @@ class SystemCompiler:
         COMPILABLE_BLOCKS stays the gate for built-ins, several of which have a
         kernel but are deliberately interpreted (Impulse, unclocked Noise). A user block
         opts in by registering ``@kernel(canonical_fn(block_name))`` in its own
-        module; the compiler allocates no ODE states for it, so the kernel must
-        be algebraic (see docs/BLOCK_API.md, section 7).
+        module. The kernel is algebraic unless the block declares ODE states
+        with ``continuous_states()`` (see docs/BLOCK_API.md, section 7).
         """
         if not SystemCompiler._is_user_block(block):
             return False
@@ -622,8 +682,7 @@ class SystemCompiler:
 
     @staticmethod
     def _is_user_block(block) -> bool:
-        instance = getattr(block, "block_instance", None)
-        return instance is not None and is_user_block(type(instance))
+        return is_user_dblock(block)
 
     def check_compilability(
         self, blocks: List[DBlock], _recursive: bool = False, allow_discrete: bool = True
@@ -728,9 +787,26 @@ class SystemCompiler:
 
             if self._is_user_block(block):
                 # A user block compiles only with a kernel of its own, even if
-                # its name canonicalizes onto an allowlisted built-in.
+                # its name canonicalizes onto an allowlisted built-in. Its
+                # state declaration is checked here, not at compile time: a
+                # refusal here runs the interpreter, an exception there fails
+                # the run.
+                try:
+                    x0 = user_initial_state(block)
+                except ValueError as e:
+                    return self._not_compilable(block, str(e))
+                if x0 is not None and sample_rate(block) > 0:
+                    return self._not_compilable(
+                        block, "it declares continuous states but runs at a discrete sample time"
+                    )
                 if self._has_user_kernel(block):
                     continue
+                if x0 is not None:
+                    return self._not_compilable(
+                        block,
+                        f"it declares {x0.size} continuous state(s) but registers "
+                        "no compiled kernel",
+                    )
                 return self._not_compilable(block, "it has no compiled kernel")
 
             if fn not in allowed:
@@ -921,11 +997,17 @@ class SystemCompiler:
                 )
             else:
                 execution_sequence.append(executors[unit.name])
-        execution_sequence += [executors[b.name] for b in d0_state_blocks]
+        execution_sequence += [
+            _strictly_proper_user_executor(b, executors[b.name])
+            if is_user_dblock(b)
+            else executors[b.name]
+            for b in d0_state_blocks
+        ]
         preloads = _state_output_preloads(
-            state_map, block_matrices, {b.name for b in d0_state_blocks}
+            state_map, block_matrices, {b.name for b in d0_state_blocks if not is_user_dblock(b)}
         )
-        model_func = _make_model_func(execution_sequence, len(sources), preloads)
+        user_preloads = [executors[b.name] for b in d0_state_blocks if is_user_dblock(b)]
+        model_func = _make_model_func(execution_sequence, len(sources), preloads, user_preloads)
         model_func.source_names = [b.name for b in sources]
         model_func.state_map = state_map
         model_func.loops = loops

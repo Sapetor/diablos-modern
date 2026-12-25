@@ -34,6 +34,13 @@ DOCS_EXAMPLES = os.path.join(
 )
 
 
+TEMPLATES = [
+    "custom_block_template.py",
+    "custom_kernel_template.py",
+    "custom_state_kernel_template.py",
+]
+
+
 class GoodBlock(BaseBlock):
     """A minimal, valid block used as the baseline for the negative cases."""
 
@@ -122,6 +129,13 @@ class TestValidatorAcceptsValidBlocks:
     def test_bare_default_values_are_accepted(self):
         cls = type("BareParams", (GoodBlock,), {"params": property(lambda self: {"gain": 1.0})})
         assert block_contract_errors(cls) == []
+
+    def test_state_hooks_are_accepted(self):
+        members = {
+            "continuous_states": lambda self, params: [0.0, 1.0],
+            "direct_feedthrough": False,
+        }
+        assert block_contract_errors(type("States", (GoodBlock,), members)) == []
 
     def test_optional_ports_in_range_are_accepted(self):
         cls = type("Opt", (GoodBlock,), {"optional_inputs": {0}})
@@ -220,6 +234,16 @@ class TestValidatorRejectsBrokenBlocks:
         problems = self._errors("BadIo", io_editable=property(lambda self: "sometimes"))
         assert any("io_editable" in p for p in problems)
 
+    def test_continuous_states_must_be_a_method(self):
+        for value in ([0.0], property(lambda self: [0.0])):
+            errors = self._errors("ListStates", continuous_states=value)
+            assert any("continuous_states must be a method" in e for e in errors), errors
+
+    def test_direct_feedthrough_must_be_a_bool(self):
+        for value in ("no", 0, None, lambda self: False):
+            errors = self._errors("BadFeedthrough", direct_feedthrough=value)
+            assert any("direct_feedthrough must be True or False" in e for e in errors), errors
+
     def test_property_that_raises_is_reported_not_propagated(self):
         def boom(self):
             raise RuntimeError("kaboom")
@@ -247,7 +271,7 @@ class TestValidatorRejectsBrokenBlocks:
 class TestShippedTemplates:
     """``docs/examples/*.py`` must import and pass the validator."""
 
-    @pytest.mark.parametrize("file_name", ["custom_block_template.py", "custom_kernel_template.py"])
+    @pytest.mark.parametrize("file_name", TEMPLATES)
     def test_template_blocks_are_valid(self, file_name):
         module = _import_example(file_name)
         classes = _blocks_in(module)
@@ -256,7 +280,7 @@ class TestShippedTemplates:
             validate_block_class(cls)
 
     def test_templates_declare_the_api_version(self):
-        for file_name in ("custom_block_template.py", "custom_kernel_template.py"):
+        for file_name in TEMPLATES:
             module = _import_example(file_name)
             assert getattr(module, "BLOCK_API_VERSION", None) == BLOCK_API_VERSION
 
@@ -294,3 +318,13 @@ class TestShippedTemplates:
 
         module = _import_example("custom_kernel_template.py")
         assert canonical_fn(module.SoftClipBlock().block_name) == "Softclip"
+
+    def test_state_template_declares_its_state_and_kernel(self):
+        from diablos.core.engine.block_names import canonical_fn
+        from diablos.core.engine.compiler_kernels import get_kernel_builder
+
+        module = _import_example("custom_state_kernel_template.py")
+        block = module.LagExampleBlock()
+        assert list(block.continuous_states({"x0": 2.5})) == [2.5]
+        assert block.direct_feedthrough is False
+        assert get_kernel_builder(canonical_fn(block.block_name)) is module.build_lag_example
