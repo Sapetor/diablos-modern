@@ -11,10 +11,10 @@ Two execution paths exist (see ``docs/FAST_SOLVER.md``):
 
 Registering a kernel is what this file shows.  Dropped into a user blocks
 folder, the module makes SoftClip compilable: a diagram that uses it runs on
-the fast solver instead of falling back to the interpreter.  The kernel must
-be algebraic (the compiler gives a user block no ODE states) and must compute
-the same function as ``execute()``, which the post-solve replay still calls.
-See section 7 of ``docs/BLOCK_API.md``.
+the fast solver instead of falling back to the interpreter.  This kernel is
+algebraic, so it must compute the same function as ``execute()``, which the
+post-solve replay still calls.  For a block that integrates, start from
+``custom_state_kernel_template.py``.  See section 7 of ``docs/BLOCK_API.md``.
 
 Nothing here is required for a normal custom block -- start from
 ``custom_block_template.py`` instead.

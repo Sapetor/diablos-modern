@@ -14,6 +14,8 @@ Start from the copy-paste templates:
   stateless block and a stateful block, fully commented.
 - [`examples/custom_kernel_template.py`](examples/custom_kernel_template.py) —
   the same plus a compiled-path kernel.
+- [`examples/custom_state_kernel_template.py`](examples/custom_state_kernel_template.py) —
+  a block with continuous states that the compiled solver integrates.
 
 ---
 
@@ -239,6 +241,8 @@ All of these have working defaults in `BaseBlock`; override only what you need.
 | `get_symbolic_params(params)` | `{}` | Which parameters become symbols during extraction. |
 | `output_is_post_update` | `False` | `True` when `execute()` returns the *already advanced* state (like Integrator), so a sample-time gate holds the pre-update value instead. |
 | `requires_sample_time` | `False` | `True` for a block that is a pure recursion in the sample index; the engine warns when no rate resolves. |
+| `continuous_states(params)` | `None` | Initial value of the block's ODE states, as a 1-D array; its length is the number of states. Read for user blocks by the compiled solver (section 7). |
+| `direct_feedthrough` | `True` | `False` when every output depends on the declared states only, so the compiled solver knows it before the input (section 7). |
 | `hidden` (plain class attribute) | absent | `True` keeps the block out of the palette. |
 
 ---
@@ -308,15 +312,20 @@ that list on purpose (Impulse, Noise), because the adaptive solver cannot run
 them correctly.
 
 A **user block** joins the compiled path as soon as its module registers a
-kernel under its canonical name — no allowlist edit needed. Three rules:
+kernel under its canonical name — no allowlist edit needed. Four rules:
 
-- **The kernel must be algebraic.** The compiler allocates no ODE states for a
-  user block, so the closure computes its output from `signals` and `t` only
-  and never touches `y` or `dy_vec`. A block that integrates or keeps memory
-  must stay on the interpreted path: give it no kernel.
-- **`execute()` stays the source of truth.** The post-solve replay that fills
-  Scope histories calls `execute()` for user blocks, so the kernel and
-  `execute()` must compute the same function.
+- **The kernel keeps no memory of its own.** The closure is a function of `t`,
+  `y` and `signals`. The adaptive solver calls it at trial times, out of order,
+  so it cannot count calls or store a previous value. Without declared states
+  (next subsection) it is algebraic: it computes its output from `signals` and
+  `t` and never touches `y` or `dy_vec`. A block with any other memory (a
+  delay, a counter) must stay on the interpreted path: give it no kernel.
+- **`execute()` and an algebraic kernel must compute the same function.** The
+  post-solve replay that fills Scope histories calls `execute()` for a user
+  block without states.
+- **Inputs may be scalars or arrays.** Upstream blocks publish either, often a
+  1-element array. `signal_scalar(signals, src)` from
+  `diablos.core.engine.compiler_kernels` reads a scalar input safely.
 - **Built-in names are reserved.** A user module that registers `@kernel` or
   `@events` under a built-in's name (say `"Gain"`) is ignored with a warning;
   it cannot replace the engine's own kernel.
@@ -331,6 +340,76 @@ built-in kernel whose canonical name it happens to share, and
 `get_kernel_builder(name)` without a block only sees the built-in registry.
 
 `docs/examples/custom_kernel_template.py` is a complete, working example.
+
+### Continuous states
+
+A user block that integrates an ODE declares its states with
+`continuous_states(params)`, and its kernel writes the derivatives. This is the
+core of `docs/examples/custom_state_kernel_template.py`, the lag
+`x' = (gain*u - x)/tau`, `y = x`:
+
+```python
+class LagExampleBlock(BaseBlock):
+    def continuous_states(self, params):
+        return [float(params["x0"])]     # one state, starting at x0
+
+    direct_feedthrough = False           # y = x does not read u
+
+
+@kernel("Lagexample")
+def build_lag_example(ctx):
+    b_name = ctx.b_name
+    src = ctx.input_sources[0] if ctx.input_sources else None
+    gain, tau = float(ctx.params["gain"]), float(ctx.params["tau"])
+    start, size = ctx.state_map[b_name]  # this block's slice of y and dy_vec
+
+    def exec_lag_example(t, y, dy_vec, signals):
+        x = y[start]
+        signals[b_name] = x
+        dy_vec[start] = (gain * signal_scalar(signals, src) - x) / tau
+
+    return exec_lag_example
+```
+
+**`continuous_states(params)`** returns a non-empty 1-D array of finite
+numbers, or `None` for a block (or a parameter choice) without states.
+`params` holds the resolved values. The result may depend only on parameters
+whose names do not start with `_`: the compiled system is cached, and other
+keys do not trigger a recompile.
+
+**`direct_feedthrough`** tells the solver whether an output reads the current
+input. With `False`, the solver takes the output from the states before it
+evaluates the rest of the diagram, so a feedback loop through the block is
+closed directly. The default `True` is always correct; a loop through such a
+block is then solved as an algebraic loop at every evaluation, which is
+slower. If a block says `False` and the kernel's output changes with its input,
+the run stops with an error that names the block.
+
+Rules for the kernel, besides the ones above:
+
+- **Accept a missing input.** With `direct_feedthrough = False` the kernel runs
+  once before its inputs exist, to publish its outputs, and once more with the
+  real inputs. In the first call `signal_scalar(signals, src)` and
+  `signals.get(src, 0.0)` give the scalar `0.0`, also where a vector will
+  arrive later; `B @ u` fails on that, so expand it to the expected length.
+- **Assign derivatives, never accumulate.** Write `dy_vec[i] = ...`, not `+=`:
+  one evaluation may call the kernel several times.
+- **Do not modify `y`.**
+- **Publish output port `p > 0`** as `signals[f"{b_name}_out{p}"]`.
+
+`execute()` is still required: it runs the block on the interpreter, with the
+integration scheme you write there. The kernel and `execute()` are then two
+implementations of one ODE, and keeping them in agreement is up to you. The
+compiled run, including its Scope traces, uses the kernel only.
+
+The diagram runs on the interpreter, with the reason in the log, when
+
+- the block declares states but registers no kernel;
+- `continuous_states()` raises or returns anything else than described above;
+- the block has a discrete sample time.
+
+Linearization and trim see the states like any built-in state; they are named
+after the block (`<name>`, or `<name>_x0`, `<name>_x1`, ...).
 
 ---
 
@@ -457,7 +536,9 @@ print(block_contract_errors(MyBlock))  # or get the list of problems
 - has an `execute()` accepting `time`, `inputs`, `params` **and** `**kwargs`;
 - has a string `category`, a `shape` from the supported set, and an
   `io_editable` from `{None, "input", "output", "both"}`;
-- defines `draw_icon` / `symbolic_execute` as callables when it defines them.
+- has a `bool` `direct_feedthrough`;
+- defines `draw_icon` / `symbolic_execute` / `continuous_states` as methods when
+  it defines them.
 
 The same check runs automatically: on every built-in block in a development
 checkout (violations are logged), and on every user block always (violations

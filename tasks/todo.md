@@ -138,11 +138,14 @@ palette sideways shift, test isolation from the real QSettings store,
 `remove_block` in subsystems, and a Windows CI leg. Nothing left open.
 
 ### Open gaps left by the September 2026 campaigns
-- [ ] **Stateful user-block kernels** — a user block with a registered
-  `@kernel` now compiles, but only algebraically: the compiler allocates ODE
-  states per built-in fn (`_allocate_states` in `src/diablos/core/engine/system_compiler.py`),
-  so a user block cannot declare states. A `state_size`/initial-state hook on
-  `BaseBlock` would let integrating user blocks compile too.
+- [x] **Stateful user-block kernels** (2026-12-25). A user block declares its
+  ODE states with `BaseBlock.continuous_states(params)` (the initial vector;
+  its length is the state count) and its `@kernel` writes the derivatives.
+  `direct_feedthrough = False` puts it in the D=0 group, with a check that the
+  output does not change with the input. States without a kernel, an invalid
+  declaration or a discrete rate keep the interpreter, with a reason
+  (`src/diablos/core/engine/user_states.py`, `docs/BLOCK_API.md` section 7).
+  Test: `tests/regression/test_user_state_kernel.py`.
 - [ ] **Event-triggered state reset** — zero-crossing detection locates
   switching instants but a block cannot yet reset an integrator state at the
   event (needed for bouncing-ball / impact examples).

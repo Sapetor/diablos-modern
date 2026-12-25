@@ -8,6 +8,7 @@ All notable changes to DiaBloS will be documented in this file.
 - Linearize single-rate digital controllers and continuous plants together. Inspect discrete poles, frequency responses and sample-by-sample responses, and retain the sample period in exported models.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
+- User blocks that integrate an ODE can run on the fast solver and be linearized. Declare the initial states with `continuous_states()` and write the derivatives in the block's `@kernel`. Start from the [state kernel template](docs/examples/custom_state_kernel_template.py).
 
 ## [1.2.0] - 2026-12-14
 

@@ -293,13 +293,19 @@ produced this design):
    this instant's input, so it cannot be pre-populated; it must run where its
    input is available. `PID` is always in this group.
 3. **`D = 0` state blocks** — strictly proper transfer functions, `StateSpace`
-   with `D = 0`, `Integrator`, `RateLimiter`, PDE blocks. Their outputs are
+   with `D = 0`, `Integrator`, `RateLimiter`, PDE blocks, and user blocks that
+   declare `continuous_states()` and `direct_feedthrough = False`. Their outputs are
    *pre-populated* as `C x` (exact, since `D u = 0`) before the sequence runs,
    which is what closes feedback loops; they execute last so their derivative
-   `dx = A x + B u` sees the already-computed algebraic inputs.
+   `dx = A x + B u` sees the already-computed algebraic inputs. A user block's
+   output is computed by its own kernel, called once up front for the output and
+   again in this group for the derivatives; if the two calls give different
+   outputs, the declaration is wrong and the run stops with an error.
 
 The classification is `_is_d0_state_block`, which reads the `D` matrix the
-compiler actually built rather than re-deriving it from parameters.
+compiler actually built rather than re-deriving it from parameters, and a user
+block's `direct_feedthrough` declaration. A user block with states that leaves
+it at `True` runs in the middle group.
 
 The **replay** that reconstructs Scope traces after the solve uses a different
 order again: a topological sort over *feedthrough edges only*, because a state
@@ -446,7 +452,8 @@ Deliberate exclusions, each with a reason in the code:
 | `FirstOrderHold`, `RateTransition`, and any rated block outside `ZeroOrderHold` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` and the four clocked stochastic blocks | no held output to compile; section 3. |
 | `TransportDelay` with `delay_time <= 0`, or under `Euler` / `RK4` | a zero delay would read its own unrecorded input; the fixed-step settings keep the interpreter, whose buffer is already a fixed-step scheme. |
 | `VariableTransportDelay` | its delay is a signal, so the breakpoints below cannot be known in advance. |
-| anything with no `@kernel` builder | including user blocks. |
+| anything with no `@kernel` builder | including user blocks. A user block with a kernel compiles; its ODE states come from `BaseBlock.continuous_states()` ([`BLOCK_API.md`](BLOCK_API.md), section 7). |
+| a user block that declares continuous states and has a discrete sample time | its states are not an ODE; only the interpreter steps `execute()` at the block's rate. |
 
 **Rated `PID` and `Derivative`.** On the compiled path each runs its own
 `execute()` at `t_k` on the inputs at `t_k` (with `dtime = Ts`) and holds the
