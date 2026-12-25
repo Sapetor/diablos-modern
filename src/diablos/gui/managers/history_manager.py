@@ -410,6 +410,7 @@ class HistoryManager:
         block.selected = block_data.get("selected", False)
         block.name = name
         block.params["_name_"] = name
+        block.keep_input_ports(block_data["in_ports"])
         # The flipped setter re-lays the ports, so set it after construction.
         block.flipped = bool(block_data.get("flipped", False))
         return block

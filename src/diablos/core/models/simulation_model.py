@@ -589,7 +589,7 @@ class SimulationModel:
         """Remove the wires on ports ``block`` no longer has, and return them.
 
         Call this after an edit that can take ports away. A wire left on such a
-        port has no end point, and a file saved with it cannot be opened.
+        port has no end point to draw.
         """
         stale = [
             line

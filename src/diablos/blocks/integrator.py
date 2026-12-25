@@ -233,6 +233,10 @@ class IntegratorBlock(BaseBlock):
                 ports.append({"name": "x0", "type": "any"})
         return ports
 
+    def all_inputs(self):
+        """The ports with every reset setting that adds one."""
+        return self.get_inputs({"reset": "either", "reset_to": "input"})
+
     @property
     def outputs(self):
         return [{"name": "out", "type": "any"}]

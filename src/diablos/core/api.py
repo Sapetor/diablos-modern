@@ -413,7 +413,7 @@ def load(path: str) -> Diagram:
         dsim, sim_params = cli.load_diagram(path)
     except FileNotFoundError:
         raise
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         raise SimulationError(str(exc)) from exc
     return Diagram(dsim, sim_params)
 

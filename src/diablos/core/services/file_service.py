@@ -434,33 +434,56 @@ class FileService:
                 if line.dstblock in from_block_names and not getattr(line, "hidden", False):
                     line.hidden = True
 
-        self._drop_lines_without_port(blocks, lines)
+        self._keep_wired_ports(blocks, lines)
+        self._check_line_ports(blocks, lines)
         return sim_params, blocks, lines
 
     @staticmethod
-    def _drop_lines_without_port(blocks: List[Any], lines: List[Any]) -> None:
-        """Remove visible wires on ports their block does not have, in place.
+    def _keep_wired_ports(blocks: List[Any], lines: List[Any]) -> None:
+        """Give blocks back the input ports that a setting removed but wires still use.
 
-        A block whose parameters set its ports (``get_inputs``) may have been
-        saved with wires on ports that its settings no longer give it, e.g.
-        after ``Diagram.set_param(name, "reset", "none")``. Laying out such a
-        wire fails, which used to abort the whole load.
+        ``Diagram.set_param(name, "reset", "none")`` leaves the block's ports and
+        wires in place, and the diagram runs: the block ignores the extra inputs.
+        Rebuilding the block from the file takes the ports away, so a saved copy
+        of that diagram would neither open nor run. Only ports the file counts
+        in the block's ``in_ports`` come back.
         """
-        inputs = {b.name: max(b.in_ports, len(b.in_coords)) for b in blocks}
-        outputs = {b.name: max(b.out_ports, len(b.out_coords)) for b in blocks}
-        kept = []
-        for line in lines:
-            if getattr(line, "hidden", False) or (
-                line.dstport < inputs.get(line.dstblock, float("inf"))
-                and line.srcport < outputs.get(line.srcblock, float("inf"))
-            ):
-                kept.append(line)
-            else:
+        for block in blocks:
+            saved = getattr(block, "saved_in_ports", 0)
+            if saved <= block.in_ports:
+                continue
+            used = [ln.dstport for ln in lines if ln.dstblock == block.name and ln.dstport < saved]
+            count = max(used, default=-1) + 1
+            if count > block.in_ports and block.keep_input_ports(count):
                 logger.warning(
-                    f"Dropping the wire {line.srcblock}:{line.srcport} -> "
-                    f"{line.dstblock}:{line.dstport}: the block has no such port"
+                    f"{block.name} has wires on input ports that its settings do not use; "
+                    "they are kept and have no effect"
                 )
-        lines[:] = kept
+
+    @staticmethod
+    def _check_line_ports(blocks: List[Any], lines: List[Any]) -> None:
+        """Raise ``ValueError`` naming a visible wire on a port its block does not have.
+
+        Running without the wire would give the result of a different diagram.
+        """
+        by_name = {b.name: b for b in blocks}
+        for line in lines:
+            if getattr(line, "hidden", False):
+                continue
+            wire = f"{line.srcblock}:{line.srcport} -> {line.dstblock}:{line.dstport}"
+            for name, port, kind in (
+                (line.srcblock, line.srcport, "output"),
+                (line.dstblock, line.dstport, "input"),
+            ):
+                block = by_name.get(name)
+                if block is None:
+                    continue
+                count = len(block.out_coords if kind == "output" else block.in_coords)
+                if port >= count:
+                    raise ValueError(
+                        f"the wire {wire} uses {kind} port {port} of {name}, "
+                        f"but this {block.block_fn} has {count} {kind} port(s) (numbered from 0)"
+                    )
 
     def commit_loaded_data(self, blocks: List[Any], lines: List[Any]) -> None:
         """Replace the model's diagram with ``blocks``/``lines`` built by
@@ -580,6 +603,8 @@ class FileService:
                 colors=self.model.colors,
                 category=category,
             )
+            # The constructor derives the ports from the settings.
+            block.saved_in_ports = block_data["in_ports"]
 
         # Restore the exact saved name. Subsystem boundary blocks (Inport/Outport)
         # are renamed by subsystem_manager based on port index rather than sid,
@@ -659,6 +684,8 @@ class FileService:
                 continue
             if child_line is not None:
                 block.sub_lines.append(child_line)
+
+        self._keep_wired_ports(block.sub_blocks, block.sub_lines)
 
         # Recompute external port positions now that ports dict is populated.
         try:

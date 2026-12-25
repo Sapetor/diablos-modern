@@ -839,18 +839,78 @@ def test_a_reset_added_to_a_block_from_an_old_file_is_saved(tmp_path):
     assert next(blk for blk in clone.blocks_list if blk.name == "x").in_ports == 3
 
 
-@pytest.mark.parametrize("change", [("reset", "none"), ("reset_to", "init_conds")])
-def test_a_file_with_wires_on_removed_ports_opens(tmp_path, change, caplog):
+CHANGES = [("reset", "none"), ("reset_to", "init_conds")]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_file_saved_after_a_reset_was_turned_off_runs_the_same(tmp_path, change):
     d = from_builder(_ramp("falling", x0=-1.0))
     d.set_param("x", *change)
+    first = d.run()
     path = tmp_path / "stale.diablos"
     d.save(str(path))
-    with caplog.at_level("WARNING"):
-        again = load(str(path))
-    assert "Dropping the wire x0:0 -> x:2" in caplog.text
-    block = next(blk for blk in again.dsim.blocks_list if blk.name == "x")
-    ports = {ln.dstport for ln in again.dsim.line_list if ln.dstblock == "x"}
-    assert ports == set(range(block.in_ports))
+    again = load(str(path))
+    assert {ln.dstport for ln in again.dsim.line_list if ln.dstblock == "x"} == {0, 1, 2}
+    for solver in ("compiled", "interpreter"):
+        r = again.run(solver=solver)
+        assert r.engine == solver
+        reference = first if solver == "compiled" else d.run(solver=solver)
+        np.testing.assert_array_equal(_trace(r, "x"), _trace(reference, "x"))
+    # Turning the reset on again uses the same wires.
+    again.set_param("x", change[0], "falling" if change[0] == "reset" else "input")
+    expected = from_builder(_ramp("falling", x0=-1.0)).run()
+    np.testing.assert_array_equal(_trace(again.run(), "x"), _trace(expected, "x"))
+
+
+def _reset_in_a_subsystem(**extra):
+    """``Subsystem1`` holds x' = u, reset by the falling edge of ``trig``."""
+    d = from_builder(_ramp("falling", **extra))
+    dsim = d.dsim
+    inner = [blk for blk in dsim.blocks_list if blk.name == "x"]
+    dsim.create_subsystem_from_selection(inner)
+    name = next(blk.name for blk in dsim.blocks_list if blk.block_fn == "Subsystem")
+    return d, name
+
+
+@pytest.mark.parametrize("solver", ["compiled", "interpreter"])
+def test_a_reset_turned_off_inside_a_subsystem_survives_the_file(tmp_path, solver):
+    d, name = _reset_in_a_subsystem()
+    d.set_param(f"{name}/x", "reset", "none")
+    first = d.run(solver=solver)
+    assert first.engine == solver
+    path = tmp_path / "nested.diablos"
+    d.save(str(path))
+    again = load(str(path))
+    r = again.run(solver=solver)
+    np.testing.assert_array_equal(_trace(r, "x"), _trace(first, "x"))
+    assert _trace(r, "x")[-1] == pytest.approx(4.0, abs=0.011)
+    dsim = again.dsim
+    dsim.enter_subsystem(next(blk for blk in dsim.blocks_list if blk.name == name))
+    dsim.model.update_lines()
+
+
+@pytest.mark.parametrize("kind", ["PID", "Sum", "Integrator"])
+def test_a_wire_on_a_port_that_never_existed_is_refused(tmp_path, kind):
+    """The builder gives these blocks fewer ports than the wires need."""
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    params, port = {"Sum": ({"sign": "++"}, 2)}.get(kind, ({}, 1))
+    b.add_block(kind, 0, 0, name="blk", params=params)
+    for i in range(port + 1):
+        b.connect("u", 0, "blk", i)
+    _scope(b, "blk")
+    message = f"the wire u:0 -> blk:{port} uses input port {port} of blk"
+    with pytest.raises(ValueError, match=message):
+        from_builder(b)
+
+    from diablos.core import cli
+
+    path = tmp_path / "bad.diablos"
+    path.write_text(json.dumps(b.to_dict()), encoding="utf-8")
+    with pytest.raises(SimulationError, match="uses input port"):
+        load(str(path))
+    assert cli.main(["run", str(path), "--out", str(tmp_path / "out.csv")]) != 0
+    assert not (tmp_path / "out.csv").exists()
 
 
 def test_a_subclass_keeps_the_ports_it_declares():
