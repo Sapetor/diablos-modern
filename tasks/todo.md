@@ -74,6 +74,15 @@ checkable (2026-10-02 pass noted per item).
   RK4 Integrator (`PythonCodeGenerator._is_new_export`); the older scripts were
   to stay byte-identical. Decide whether to change them, then drop that
   property.
+- [ ] **A Scope shows only the first channel** of a sampled Integrator with a
+  vector input and a scalar `init_conds` (found 2026-12-25): the first recorded
+  sample has width 1 and fixes the width of the trace. The interpreter keeps
+  both channels but drops that first sample.
+- [ ] **A stateful user block in a loop with a feedthrough sampled controller is
+  refused** (found 2026-12-25): `memory_blocks.is_memory_block` does not know
+  `direct_feedthrough = False`, and treating the block as a memory block needs
+  an `execute()` that can report its output without its input. A ZeroOrderHold
+  in front of the controller makes the diagram run.
 - [ ] **Two transport delays in series distort the first one's own start**
   (found 2026-12-25, in `compiled_delays`). The first delay jumps from
   `initial_value` to its input at `t = tau`, and the second records its input as

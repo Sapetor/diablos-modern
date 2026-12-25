@@ -1138,6 +1138,7 @@ class SystemCompiler:
         model_func.event_specs = self._collect_event_specs(
             sorted_order, input_map, state_map, block_matrices
         )
+        model_func.mode_registry = self._mode_registry
         model_func.mode_states = list(self._mode_registry.values())
         sampled = [b for b in sources if is_sampled_block(b)]
         model_func.sampled = [

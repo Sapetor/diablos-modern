@@ -322,9 +322,11 @@ def events_hysteresis(ctx):
 
     def _follow_jump(t, y, signals, switched=False, _latch=latch):
         if switched and upper <= lower:
-            # Without a band the input is still at the threshold, on a side
-            # that depends on rounding.
-            return False
+            u = signal_scalar(signals, src)
+            if abs(u - upper) <= 4.0 * np.spacing(max(abs(u), abs(upper))):
+                # Without a band the input is still at the threshold, on a side
+                # that depends on rounding.
+                return False
         mode = _latch["mode"]
         _seed(t, y, signals)
         return _latch["mode"] != mode

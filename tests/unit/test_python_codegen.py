@@ -1042,6 +1042,54 @@ class TestSampledLoops:
             np.testing.assert_allclose(y, exact, rtol=0, atol=1e-12)
         assert _max_diff(generated, reference) <= 1e-12
 
+    @pytest.mark.parametrize("kind", ["down", "constant"])
+    def test_step_types(self, qapp, tmp_path, kind):
+        blocks = [
+            ("u", "Step", {"value": 2.0, "delay": 0.35, "type": kind}),
+            ("x", "Integrator", {"init_conds": 0.0}),
+            ("sc", "Scope", {"labels": "y"}, 1, 0),
+        ]
+        b = _wire(blocks, [("u", "x", 0), ("x", "sc", 0)], sim_time=1.0, sim_dt=0.1)
+        generated, app = _export_and_reference(b, tmp_path)
+        t = np.ravel(generated["t"])
+        exact = 2.0 * (np.minimum(t, 0.35) if kind == "down" else t)
+        np.testing.assert_allclose(np.ravel(generated["y"]), exact, atol=1e-6)
+        assert _max_diff(generated, app) <= 1e-6
+
+    def test_a_pulse_is_refused(self, qapp, tmp_path):
+        blocks = [
+            ("u", "Step", {"value": 1.0, "delay": 0.3, "type": "pulse"}),
+            ("x", "Integrator", {"init_conds": 0.0}),
+            ("sc", "Scope", {"labels": "y"}, 1, 0),
+        ]
+        b = _wire(blocks, [("u", "x", 0), ("x", "sc", 0)], sim_time=1.0, sim_dt=0.1)
+        with pytest.raises(Exception, match="repeating pulse"):
+            _export_and_reference(b, tmp_path)
+
+    @pytest.mark.parametrize("reference", [1.0, [1.0, 0.5]], ids=["off-grid end", "vector"])
+    def test_a_sampled_integrator_behind_a_hold(self, qapp, tmp_path, reference):
+        """i[k+1] = i[k] + 0.1 (r - i[k]), also with a scalar initial value for a
+        vector, and with a last sample instant after the last output point."""
+        off_grid = np.ndim(reference) == 0
+        blocks = [
+            ("r", "Constant", {"value": reference}),
+            ("e", "Sum", {"sign": "+-"}, 2, 1),
+            ("z", "ZeroOrderHold", {"sampling_time": 0.1}),
+            ("i", "Integrator", {"init_conds": 0.0, "method": "FWD_EULER", "sampling_time": 0.1}),
+            ("sc", "Scope", {"labels": "y"}, 1, 0),
+        ]
+        wires = [("r", "e", 0), ("i", "e", 1), ("e", "z", 0), ("z", "i", 0), ("i", "sc", 0)]
+        if off_grid:
+            blocks.append(("x", "Integrator", {"init_conds": 0.0}))
+            blocks.append(("sx", "Scope", {"labels": "x"}, 1, 0))
+            wires += [("i", "x", 0), ("x", "sx", 0)]
+        b = _wire(blocks, wires, sim_time=1.05 if off_grid else 1.0, sim_dt=0.1)
+        generated, app = _export_and_reference(b, tmp_path)
+        assert _max_diff(generated, app) <= 1e-9
+        # The app shows the first channel only, see tasks/todo.md.
+        y = np.ravel(generated["y"])
+        np.testing.assert_allclose(y, 1.0 - 0.9 ** np.arange(y.size), atol=1e-12)
+
     def test_holds_that_feed_each_other_are_refused(self, qapp, tmp_path):
         from diablos.core import cli
 

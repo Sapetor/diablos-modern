@@ -99,7 +99,7 @@ machinery.
 | `Hysteresis` | the *active* threshold: `u - upper` while low, `u - lower` while high |
 | `Abs` | `u` (the corner at zero) |
 | `MathFunction` | `u`, for `sign` and `abs` only |
-| `Step` | `t - delay` (`up`/`down` shapes), monotonic |
+| `Step` | `t - delay` (`up`/`down` shapes), monotonic; every half period of a `pulse` |
 | `Ramp` | `t - delay` (the start kink), monotonic |
 | `WaveGenerator` | the periodic edge of `Square`/`Sawtooth`, the kink of `Triangle` |
 | `PRBS` | bit boundaries (`t` a multiple of `bit_time`) |

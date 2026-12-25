@@ -1516,7 +1516,10 @@ class SimulationEngine:
             model_func, y0, state_map, block_matrices, block_executors = (
                 self._compiled_system_cache_value
             )
+            # The replay reads both from the compiler, which another compile (the
+            # linearizer's, say) may have used since.
             self.compiler.block_executors = block_executors
+            self.compiler._mode_registry = model_func.mode_registry
             return model_func, y0.copy(), state_map, block_matrices, True
 
         self.compile_cache_misses += 1

@@ -701,6 +701,8 @@ class PythonCodeGenerator:
                         "impulse steps run on the interpreter, not the compiled path",
                     )
                 )
+            elif fn == "Step" and blk.params.get("type") == "pulse":
+                bad.append((blk.name, blk.raw_fn, "a repeating pulse is not exported"))
             elif fn == "Integrator" and has_reset(blk.params):
                 bad.append((blk.name, blk.raw_fn, "an event-triggered state reset is not exported"))
             elif fn in SAMPLED_FNS and not blk.rate > 0:
@@ -1011,6 +1013,8 @@ class PythonCodeGenerator:
         due = {b.name: instants([b.rate]) for b in self._sampled}
         edge = {}
         for blk in self._blocks:
+            if blk.fn == "Step" and blk.params.get("type") == "constant":
+                continue
             if blk.fn in ("Step", "Ramp") and self._is_finite(blk.params.get("delay", 0.0)):
                 edge[blk.name] = float(blk.params.get("delay", 0.0))
         edges = sorted(edge.values())
@@ -1082,13 +1086,17 @@ class PythonCodeGenerator:
 
     @property
     def _is_new_export(self) -> bool:
-        """True for a diagram that was refused before delays and sampled RK4 exported.
+        """True for a diagram with a delay, a sampled RK4 or a loop of sampled blocks.
+
+        These were refused, or exported another result, before 2026-12-25.
 
         Scripts for every other diagram stay byte-identical, so the two fixes in
         ``simulate()`` and ``scope_traces()`` that concern sampled blocks in
         general apply only here; ``tasks/todo.md`` records the rest.
         """
-        return bool(self._delays) or any(self._is_sampled_rk4(b) for b in self._sampled)
+        return bool(self._delays or self._published) or any(
+            self._is_sampled_rk4(b) for b in self._sampled
+        )
 
     def _warn(self, message: str) -> None:
         logger.warning(message)
@@ -1323,11 +1331,17 @@ class PythonCodeGenerator:
         return ["    {} = {}".format(blk.var, const)]
 
     def _emit_step(self, blk: _Block) -> List[str]:
-        # Mirrors compiler_kernels.sources.build_step: only 'impulse' is special
-        # (and rejected above); every other type is a rising step at `delay`.
+        # Mirrors compiler_kernels.sources.build_step; 'impulse' and 'pulse' are
+        # rejected above.
+        step_type = blk.params.get("type", "up")
+        if step_type == "constant":
+            value = self._num_const(blk, "value", blk.params.get("value", 1.0))
+            return ["    {} = {}".format(blk.var, value)]
         delay = self._num_const(blk, "delay", blk.params.get("delay", 0.0))
         value = self._num_const(blk, "value", blk.params.get("value", 1.0))
         self._add_switch_time(delay, blk.params.get("delay", 0.0))
+        if step_type == "down":
+            return ["    {} = 0.0 if t > {} else {}".format(blk.var, delay, value)]
         return ["    {} = {} if t >= {} else 0.0".format(blk.var, value, delay)]
 
     def _emit_sine(self, blk: _Block) -> List[str]:

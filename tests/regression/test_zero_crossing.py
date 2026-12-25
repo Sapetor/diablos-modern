@@ -419,6 +419,42 @@ class TestRelayInputJumps:
         assert ok, err
         np.testing.assert_array_equal(_scope_trace(dsim), first)
 
+    def test_a_relay_trace_survives_a_linearization(self, qapp, tmp_path):
+        """It compiles the diagram anew; the next run reuses the first compile."""
+        from diablos.core.analysis.linearizer import Linearizer
+
+        b = DiagramBuilder(sim_time=3.0, sim_dt=0.05)
+        band = {"upper": 0.25, "lower": -0.25, "high": 1.0, "low": -1.0}
+        relay = _add(b, "Hysteresis", "relay", band)
+        x = _add(b, "Integrator", "x", {"init_conds": 0.0})
+        minus = _add(b, "Gain", "minus", {"gain": -1.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(relay, x), (x, minus), (minus, relay), (relay, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, _ = _run(b, tmp_path, 3.0, 0.05)
+        first = np.array(_scope_trace(dsim))
+        assert np.count_nonzero(np.diff(first)) >= 5
+        Linearizer(dsim).find_operating_point()
+        hits = dsim.engine.compile_cache_hits
+        ok, err = dsim.run_tuning_simulation(3.0, 0.05)
+        assert ok, err
+        assert dsim.engine.compile_cache_hits == hits + 1
+        np.testing.assert_array_equal(_scope_trace(dsim), first)
+
+    def test_a_relay_without_a_band_that_starts_at_its_threshold(self, qapp, tmp_path):
+        """x = t rises from the threshold 0, so the output is high from the start."""
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        one = _add(b, "Constant", "one", {"value": 1.0})
+        x = _add(b, "Integrator", "x", {"init_conds": 0.0})
+        no_band = {"upper": 0.0, "lower": 0.0, "high": 1.0, "low": -1.0}
+        relay = _add(b, "Hysteresis", "relay", no_band)
+        y = _add(b, "Integrator", "y", {"init_conds": 0.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(one, x), (x, relay), (relay, y), (y, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, _ = _run(b, tmp_path, 1.0, 0.05)
+        np.testing.assert_allclose(_scope_trace(dsim), dsim.engine.timeline, atol=1e-8)
+
     def test_relay_behind_a_relay_already_switched_at_t0(self, qapp, tmp_path):
         b = DiagramBuilder(sim_time=3.0, sim_dt=0.05)
         one = _add(b, "Constant", "one", {"value": 1.0})

@@ -518,6 +518,46 @@ def test_an_edge_exactly_on_an_unrelated_sample_instant(method, start, slope, ts
     np.testing.assert_allclose(_trace(result, "x")[inside], exact[inside], atol=1e-6)
 
 
+@pytest.mark.parametrize("method", ADAPTIVE)
+@pytest.mark.parametrize("reset, sign", [("rising", 1.0), ("falling", -1.0)])
+def test_an_edge_at_every_sample_after_a_crossing_the_other_way(method, reset, sign):
+    """The trigger held(t) + 0.05 - t leaves its level halfway through each
+    period, which is no edge of this reset, and each new sample brings it back."""
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.02)
+    _constant(b, "one", 1.0)
+    _constant(b, "offset", 0.05)
+    b.add_block("Ramp", 0, 0, name="t", params={"slope": 1.0, "delay": 0.0})
+    _hold(b, "t", "held", 0.1)
+    b.add_block("Sum", 0, 0, name="sum", params={"sign": "++-"}, in_ports=3)
+    for port, src in enumerate(("held", "offset", "t")):
+        b.connect(src, 0, "sum", port)
+    b.add_block("Gain", 0, 0, name="trig", params={"gain": sign})
+    b.connect("sum", 0, "trig", 0)
+    _integrator(b, "x", "one", "trig", reset=reset, init_conds=0.0)
+    _scope(b, "x")
+    r = from_builder(b).run(method=method)
+    np.testing.assert_allclose(_events(r, "x")[:9], 0.1 * np.arange(1, 10), atol=1e-9)
+    assert _trace(r, "x").max() == pytest.approx(0.1, abs=1e-8)
+
+
+@pytest.mark.parametrize("method", ["RK45", "LSODA"])
+@pytest.mark.parametrize("reset, kind", [("rising", "up"), ("falling", "down")])
+@pytest.mark.parametrize("delay", [0.3, 0.7])
+def test_x0_that_steps_with_the_trigger_is_read_before_the_step(method, reset, kind, delay):
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    b.add_block("Step", 0, 0, name="trig", params={"value": 1.0, "delay": delay, "type": kind})
+    b.add_block("Step", 0, 0, name="jump", params={"value": 3.0, "delay": delay, "type": "up"})
+    _constant(b, "two", 2.0)
+    b.add_block("Sum", 0, 0, name="x0", params={"sign": "++"}, in_ports=2)
+    b.connect("jump", 0, "x0", 0)
+    b.connect("two", 0, "x0", 1)
+    _integrator(b, "x", "u", "trig", "x0", reset=reset, init_conds=0.0)
+    _scope(b, "x")
+    r = from_builder(b).run(method=method)
+    np.testing.assert_allclose(_trace(r, "x"), _ramp_exact(r.time, [delay], x0=2.0), atol=1e-8)
+
+
 def test_resets_that_retrigger_themselves_at_one_instant_raise():
     """x -> -2x - 0.1 maps zero to -0.1, 0.1, -0.3, 0.5, ...: a new edge every time."""
     b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)

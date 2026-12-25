@@ -387,6 +387,11 @@ slower. If a block says `False` and the kernel's output changes with its input,
 the compiled result is dropped: the interpreter runs the diagram with
 `execute()`, and the fallback reason names the block.
 
+The declaration does not reach the interpreter's search for algebraic loops,
+which runs before either solver. A loop of the block and a sampled controller
+with direct feedthrough is therefore refused with an error. Put a
+`ZeroOrderHold` in front of the controller.
+
 Rules for the kernel, besides the ones above:
 
 - **Accept a missing input.** With `direct_feedthrough = False` the kernel runs

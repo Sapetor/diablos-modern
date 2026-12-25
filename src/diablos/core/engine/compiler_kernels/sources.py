@@ -75,25 +75,57 @@ def build_step(ctx):
         def exec_step(t, y, dy_vec, signals):
             signals[b_name] = impulse_height if step_t <= t < impulse_end else 0.0
 
-        return exec_step
-    else:
+    elif step_type == "up":
 
         def exec_step(t, y, dy_vec, signals):
             signals[b_name] = val if t >= step_t else 0.0
 
-        return exec_step
+    elif step_type == "down":
+
+        def exec_step(t, y, dy_vec, signals):
+            signals[b_name] = 0.0 if t > step_t else val
+
+    elif step_type == "constant":
+
+        def exec_step(t, y, dy_vec, signals):
+            signals[b_name] = val
+
+    elif step_type == "pulse":
+        if not step_t > 0:
+            raise ValueError(f"Step {b_name}: pulse 'delay' (half-period) must be positive")
+        # Even half periods hold `first`, odd ones `second`.
+        first, second = (val, 0.0) if params.get("pulse_start_up", True) else (0.0, val)
+
+        def exec_step(t, y, dy_vec, signals):
+            # The tolerance puts a grid point that rounds to just below an edge
+            # (0.3 / 0.1 < 3) after it.
+            half_periods = np.floor(t / step_t + 1e-9)
+            signals[b_name] = second if half_periods % 2 else first
+
+    else:
+        raise ValueError(f"Step {b_name}: unknown step type {step_type}")
+
+    return exec_step
 
 
 @events("Step")
 def events_step(ctx):
-    """The step instant itself: a pure time event ``t - delay``.
+    """The step instant itself: a pure time event ``t - delay``, or every edge of a pulse.
 
     Without it the step edge falls inside whatever RK step straddles it and the
     response is smeared (or the solver burns rejected steps shrinking onto it).
-    ``pulse`` repeats every half period and ``constant`` has no edge at all, so
-    only the single-edge shapes are handled here.
+    ``pulse`` has an edge every half period ``delay``; ``constant`` has none.
     """
     step_type = ctx.params.get("type", "up")
+    if step_type == "pulse":
+        half_period = float(ctx.params.get("delay", 0.0))
+        if half_period <= 0 or not np.isfinite(half_period):
+            return []
+
+        def _pulse(t, y, signals, _half=half_period):
+            return np.sin(np.pi * t / _half)
+
+        return [EventSpec(block=ctx.b_name, label="pulse_edge", func=_pulse)]
     if step_type not in ("up", "down"):
         return []
     delay = float(ctx.params.get("delay", 0.0))

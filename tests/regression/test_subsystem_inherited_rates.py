@@ -1031,6 +1031,52 @@ class TestRelayBehindASampledSignal:
         np.testing.assert_array_equal(y, expected)
 
 
+@pytest.mark.regression
+@pytest.mark.parametrize("ts", [0.02, 0.05, 0.1])
+def test_euler_relay_loop_beside_an_unrelated_hold(qapp, tmp_path, ts):
+    """Thermostat x' = 3 h - x with a relay of band +-0.1 on 1 - x. The hold
+    splits the grid; a switch in the step before an instant must be kept."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=3.0, sim_dt=0.01)
+    b.add_block("Constant", 0, 0, name="r", params={"value": 1.0})
+    b.add_block("Sum", 0, 0, name="e", params={"sign": "+-"}, in_ports=2)
+    relay = {"upper": 0.1, "lower": -0.1, "high": 3.0, "low": 0.0}
+    b.add_block("Hysteresis", 0, 0, name="h", params=relay)
+    b.add_block("Sum", 0, 0, name="dx", params={"sign": "+-"}, in_ports=2)
+    b.add_block("Integrator", 0, 0, name="x", params={"init_conds": 0.0})
+    sine = {"amplitude": 1.0, "omega": 1.0, "init_angle": 0.0}
+    b.add_block("Sine", 0, 0, name="s", params=sine)
+    b.add_block("ZeroOrderHold", 0, 0, name="z", params={"sampling_time": ts})
+    params = {"labels": "y, other"}
+    b.add_block("Scope", 0, 0, name="sc", params=params, in_ports=2, out_ports=0)
+    for src, dst, port in [
+        ("r", "e", 0),
+        ("x", "e", 1),
+        ("e", "h", 0),
+        ("h", "dx", 0),
+        ("x", "dx", 1),
+        ("dx", "x", 0),
+        ("s", "z", 0),
+        ("x", "sc", 0),
+        ("z", "sc", 1),
+    ]:
+        b.connect(src, 0, dst, port)
+    dsim = _load(b, tmp_path)
+    dsim.solver_method = "Euler"
+    _, sig = _run(dsim, 3.0, 0.01)
+    _assert_hybrid(dsim, "fixed_step+hybrid")
+    x, h, expected, switches = 0.0, 0.0, [], 0
+    for _ in range(301):
+        expected.append(x)
+        new = 3.0 if 1.0 - x >= 0.1 else 0.0 if 1.0 - x <= -0.1 else h
+        switches += new != h
+        h = new
+        x += 0.01 * (h - x)
+    assert switches > 5
+    np.testing.assert_allclose(sig["y"], expected, rtol=0, atol=1e-12)
+
+
 # ------------------------------------------------- loops through a lossy channel
 
 

@@ -87,7 +87,8 @@ class AlgebraicLoop:
                 raise AlgebraicLoopError(
                     f"Algebraic loop {self.names} contains the discrete block {b.name}; "
                     "loops through discrete-rate blocks are not supported. "
-                    "Break the loop with a Delay or a strictly proper block.",
+                    "Break the loop with a ZeroOrderHold, a Delay or a built-in strictly "
+                    "proper block (a user block counts as feedthrough here).",
                     b.name,
                 )
 

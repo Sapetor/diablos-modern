@@ -406,6 +406,19 @@ class _StateResets:
             if was != now and (spec.direction == 0 or (spec.direction > 0) == now)
         ]
 
+    def unreported(self, start: List[bool], end: List[bool]) -> List[bool]:
+        """Levels to look for an edge from at the end of a segment without a root.
+
+        These are the ``end`` levels, except where a trigger has an edge between
+        ``start`` and ``end``. The solver judges a crossing from its own end
+        state, and the interpolated one can lie on the other side of a trigger
+        that is zero right there; that edge has yet to get its reset.
+        """
+        lost = self.edges(start, end)
+        return [
+            was if _includes(lost, spec) else now for spec, was, now in zip(self._specs, start, end)
+        ]
+
     def after_sample(self, fired, before, after, sampled) -> List[EventSpec]:
         """Resets due when a sample was taken at the same instant as a root.
 
@@ -940,11 +953,12 @@ def solve_with_events(
             if at_breakpoint:
                 # Sample instant: same t, same y, discrete updates in between.
                 y_end = np.asarray(sol.y, dtype=float)[:, -1].copy()
-                # The solver judges a crossing from its own end state, and the
-                # interpolated one can lie on the other side of a trigger that
-                # is zero right here. So look for an edge since the start.
-                since = resets.levels(loop.t_start, loop.y_start) if resets else None
-                y_end = take_sample(seg_end, seg_end, y_end, since)
+                before = None
+                if resets:
+                    before = resets.unreported(
+                        resets.levels(loop.t_start, loop.y_start), resets.levels(seg_end, y_end)
+                    )
+                y_end = take_sample(seg_end, seg_end, y_end, before)
                 bp_i += 1
                 loop.t_start, loop.y_start = seg_end, y_end
                 if seg_end < tf:
@@ -998,7 +1012,8 @@ def solve_with_events(
             modes_before_reset = _snapshot_modes(mode_states)
             flipped_by_reset = []
             if due:
-                _apply_discrete_updates(due, t_event, y_event, cache)
+                # x0 is the value before the instant, on whichever side the root is.
+                _apply_discrete_updates(due, t_event, y_event, cache, t_signals=back)
                 # At the reset value itself; the restart point is past it.
                 flipped_by_reset = latches.settle(t_after, y_event)
             fired = switched + [s for s in flipped if not _includes(switched, s)] + due
@@ -1191,10 +1206,13 @@ def _run_segment(
     return sol
 
 
-def _apply_discrete_updates(fired: List[EventSpec], t_event: float, y_event, cache) -> None:
+def _apply_discrete_updates(
+    fired: List[EventSpec], t_event: float, y_event, cache, t_signals=None
+) -> None:
     """Run the ``on_event`` hook of every event that fired at ``t_event``.
 
-    All hooks see the same signals, evaluated once at the root; the cache is
+    All hooks see the same signals, evaluated once, at the root or at
+    ``t_signals`` (a time just before it, for a source that jumps there); the cache is
     dropped afterwards because a hook may have flipped a latch the signals
     depended on.  A failing hook is logged and skipped -- it must not abort
     the run -- unless it is a state reset, which raises.
@@ -1202,7 +1220,8 @@ def _apply_discrete_updates(fired: List[EventSpec], t_event: float, y_event, cac
     cache.invalidate()
     # Vector states appear in the signals as views of the state vector; the
     # copy keeps them at their pre-event values while the hooks write to it.
-    signals_at_event = cache.signals(t_event, np.array(y_event, dtype=float))
+    t_signals = t_event if t_signals is None else t_signals
+    signals_at_event = cache.signals(t_signals, np.array(y_event, dtype=float))
     for spec in fired:
         if spec.on_event is not None:
             try:
@@ -1388,7 +1407,8 @@ def _finish_fixed_step(
     which costs exactly one pass and always ends.  Remaining sample instants
     still split the grid, with ``on_hit(t, y)`` applied at each: an instant
     off the grid ends a shortened step exactly there. ``mode_states`` are the
-    holders whose latches settle at an instant.  Returns the new grid index.  Also the whole of a fixed-step hybrid run, see
+    holders whose latches settle at an instant.  Returns the new grid index.
+    Also the whole of a fixed-step hybrid run, see
     :func:`solve_fixed_step_with_breakpoints`.
     """
     evals_per_step = 4 if scheme == "rk4" else 1
@@ -1408,27 +1428,27 @@ def _finish_fixed_step(
         if grid[-1] < end:
             grid = np.append(grid, end)
         if grid.size > 1:
-            # The last step into an instant evaluates the diagram there, where a
-            # free-running latch sees new signals beside samples still held.
-            # Take that step on its own, to know the modes from before it.
-            pieces = [grid]
-            if on_hit is not None and mode_states and t_hit is not None and t_hit <= tf:
-                pieces = [grid[:-1], grid[-2:]] if grid.size > 2 else [grid]
-            states = [np.empty((y_start.size, 0))]
-            for piece in pieces:
-                base = latch_modes(mode_states)
-                history = np.asarray(integrator(model_func, piece, y_start, scheme), dtype=float)
-                states.append(history[:, 1:])
-                y_start = history[:, -1].copy()
+            # The last RK4 stage into an instant evaluates the diagram there,
+            # where a free-running latch sees new signals beside samples still
+            # held. Keep the modes from before that evaluation.
+            modes_before_end = []
+            t_last = float(grid[-1] - 0.25 * (grid[-1] - grid[-2]))
+
+            def rhs(t, y, _t_last=t_last, _kept=modes_before_end):
+                if t > _t_last and not _kept:
+                    _kept.append(latch_modes(mode_states))
+                return model_func(t, y)
+
+            history = np.asarray(integrator(rhs, grid, y_start, scheme), dtype=float)
             result.nfev += (grid.size - 1) * evals_per_step
-            result.y[:, idx:hi] = np.concatenate(states, axis=1)[:, : hi - idx]
-        else:
-            base = latch_modes(mode_states)
+            result.y[:, idx:hi] = history[:, 1 : 1 + (hi - idx)]
+            y_start = history[:, -1].copy()
+            if modes_before_end and on_hit is not None and t_hit is not None and t_hit <= tf:
+                set_latch_modes(mode_states, modes_before_end[0])
         idx, t_start = hi, end
         if t_hit is None or t_hit > tf:
             break
         if on_hit is not None:
-            set_latch_modes(mode_states, base)
             on_hit(end, y_start)
     result.message = "Finished with a fixed step after the zero-crossing guard tripped"
     result.status = 0
