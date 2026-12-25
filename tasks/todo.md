@@ -1,7 +1,7 @@
 # DiaBloS Modern - Consolidated TODO
 
 > Single source of truth for all pending work items.
-> Last updated: 2026-10-12
+> Last updated: 2026-12-25
 
 ---
 
@@ -39,8 +39,26 @@ checkable (2026-10-02 pass noted per item).
   kernel landed (`19497e1`), so S1b runs compiled: 2.2e-13 in 1.4 s.
   Python export of sampled blocks done (2026-10-12): the script stops at every
   instant and runs the transcribed difference equations; matches the compiled
-  run exactly on S1a and the staircase. Still refused: a cycle of sampled
-  blocks through feedthrough blocks, a sampled RK4 Integrator.
+  run exactly on S1a and the staircase. A sampled RK4 Integrator exports since
+  2026-12-25 (one stage per sample, as the block runs). Still refused: a cycle
+  of sampled blocks through feedthrough blocks, because the compiled run of
+  one is wrong (next item).
+- [ ] **Compiled path closes purely sampled loops one period late** (found
+  2026-12-25). `make_sample_hook` evaluates the diagram with every holder still
+  showing its previous output, so a strictly proper sampled block in a loop
+  without a continuous state reads feedback from the instant before. For
+  `G(z) = 1/(z - 0.5)` under unit feedback the exact `y[k+1] = 1 - 0.5 y[k]`
+  gives 0, 1, 0.5, 0.75 (the interpreter agrees); the fast solver gives 0, 1,
+  1.5, 0.75. A single block looping back on itself is affected too, and that
+  one exports, with the same late feedback. Likely fix: publish the strictly proper
+  outputs (`C x`, a rated Integrator's held state) before any update at the
+  instant. Then lift the refusal in `PythonCodeGenerator._sample_update_order`
+  (`TestSampledCycleRefusal` in `tests/unit/test_python_codegen.py` fails when
+  the solver is fixed).
+- [ ] **A sampled Integrator set to RK4 integrates at a quarter of the rate**
+  (found 2026-12-25). Both solvers call it once per sample with `dtime = Ts`
+  and it needs four calls per step, so a unit input reaches 0.3 at t = 1.2 with
+  Ts = 0.1. The exporter reproduces this and warns.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:
@@ -48,7 +66,11 @@ checkable (2026-10-02 pass noted per item).
   `tests/regression/test_compiled_transport_delay.py`. Still open:
   `VariableTransportDelay` (delay is a signal), the fixed-step Euler/RK4
   settings (keep the interpreter), linearization through a delay (would need
-  a Pade approximation), Python export of a delay.
+  a Pade approximation), and breakpoints at delayed source edges: only `k*tau`
+  and the edge itself are breakpoints, so a 10 ms pulse delayed by 3 s into an
+  Integrator is stepped over (found 2026-12-25; the exported script does the
+  same). Python export done 2026-12-25: same scheme, transcribed into the
+  script; `TestDelayExport` in `tests/unit/test_python_codegen.py`.
 - [x] **Compiled RateLimiter started at 0** (2026-10-10). The block latches
   its first input, `y(0) = u(0)`, unknown when `_alloc_rate_limiter` allocates
   the state. The kernel now exposes `seed_state` and
