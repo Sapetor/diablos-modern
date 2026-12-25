@@ -331,6 +331,10 @@ ALLOWLIST = {
         "method",
     ): "stateful ODE block; methods covered by tests/integration + tests/test_blocks.py",
     ("Integrator", "ivp_method"): "solve_ivp method selector; covered by integration/solver tests",
+    ("Integrator", "reset"): "adds a trigger port; every edge covered by "
+    "tests/regression/test_integrator_reset.py",
+    ("Integrator", "reset_to"): "adds an x0 port; both values covered by "
+    "tests/regression/test_integrator_reset.py",
     (
         "RateTransition",
         "transition_mode",

@@ -137,7 +137,7 @@ def test_unsupported_blocks_warn_and_write_nothing(qapp, monkeypatch, tmp_path):
 
 @pytest.mark.unit
 def test_generator_warnings_are_shown_after_writing(qapp, monkeypatch, tmp_path):
-    """A sampled block that feeds itself exports, one sample late like the fast solver."""
+    """A hold that feeds itself exports, one sample late like the fast solver."""
     import PyQt6.QtWidgets as qtw
     from diablos.gui.main_window import ModernDiaBloSWindow
     import diablos.gui.tools.file_dialogs as file_dialogs
@@ -153,20 +153,19 @@ def test_generator_warnings_are_shown_after_writing(qapp, monkeypatch, tmp_path)
         window.export_python_script()
         assert os.path.exists(target) and not shown
 
-        integrator = {"init_conds": 1.0, "method": "FWD_EULER", "sampling_time": 0.1}
         window.dsim.blocks_list = [
-            _FakeBlock("integ0", "Integrator", integrator, 1, 1, "acc"),
+            _FakeBlock("zoh0", "ZeroOrderHold", {"sampling_time": 0.1}, 1, 1, "hold"),
             _FakeBlock("gain1", "Gain", {"gain": -1.0}, 1, 1, "K"),
         ]
         window.dsim.line_list = [
-            _FakeLine("integ0", 0, "gain1", 0),
-            _FakeLine("gain1", 0, "integ0", 0),
+            _FakeLine("zoh0", 0, "gain1", 0),
+            _FakeLine("gain1", 0, "zoh0", 0),
         ]
         os.remove(target)
         window.export_python_script()
 
         assert os.path.exists(target)
         assert len(shown) == 1
-        assert "feeds itself" in shown[0][2] and "acc" in shown[0][2]
+        assert "feeds itself" in shown[0][2] and "hold" in shown[0][2]
     finally:
         window.close()
