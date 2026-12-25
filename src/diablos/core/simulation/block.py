@@ -725,10 +725,27 @@ class DBlock:
         # Implement this method based on your specific requirements for reloading external data
         pass
 
+    def params_missing_from_file(self) -> Dict[str, Any]:
+        """Defaults of parameters added to the block type after this one was saved.
+
+        A loaded block keeps exactly the parameters its file has. Those the
+        block class marks ``show_if_missing`` can still be edited; the block
+        does not store them until the user changes one.
+        """
+        declared = getattr(self.block_instance, "params", None)
+        if not isinstance(declared, dict):
+            return {}
+        return {
+            key: meta.get("default")
+            for key, meta in declared.items()
+            if isinstance(meta, dict) and meta.get("show_if_missing") and key not in self.params
+        }
+
     def update_params(self, new_params):
         if new_params:
+            missing = self.params_missing_from_file()
             for key, value in new_params.items():
-                if key in self.params:
+                if key in self.params or key in missing:
                     self.params[key] = value
 
         # Update port count if the block reconfigures ports from params

@@ -971,6 +971,7 @@ class DSim:
         # Drop any diagnostics from a previous run so the interpreter path (which
         # records none) never surfaces a stale compiled-solver summary.
         self.engine.last_solver_diagnostics = {}
+        self.engine.compiled_run_rejected = False
         # FAST SOLVER CHECK
         # Check if fast solver is enabled (default True if attr missing)
         use_fast = getattr(self, "use_fast_solver", True)
@@ -1001,6 +1002,10 @@ class DSim:
                 if getattr(self, "pbar", None) is not None:
                     self.pbar.close()
                 self.engine.reset_memblocks()
+                return
+            if self.engine.compiled_run_rejected:
+                self.timeline = np.zeros(0)
+                self.execution_failed(self.engine.error_msg)
                 return
             if success:
                 logger.info("Fast simulation successful.")
@@ -1148,6 +1153,10 @@ class DSim:
                     self.execution_initialized = False
                     self.engine.reset_memblocks()
                     return (False, "cancelled")
+                if self.engine.compiled_run_rejected:
+                    self.timeline = np.zeros(0)
+                    self.execution_failed(self.engine.error_msg)
+                    return (False, self.error_msg)
                 if success:
                     self.timeline = self.engine.timeline
                     self.execution_initialized = False

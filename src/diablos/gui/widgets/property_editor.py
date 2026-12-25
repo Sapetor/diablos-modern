@@ -771,6 +771,7 @@ class PropertyEditor(QFrame):
             ]
         else:
             keys = [k for k in self.block.params.keys() if not _is_internal_param(k)]
+            keys += list(self._missing_params())
         groups = self._categorize_params(keys)
 
         for group_name, group_keys in groups.items():
@@ -786,6 +787,12 @@ class PropertyEditor(QFrame):
         self._create_doc_section()
         self._main_layout.addStretch(1)
         self._update_theme()
+
+    def _missing_params(self):
+        """Editable parameters the loaded file does not have (``{name: default}``)."""
+        getter = getattr(self.block, "params_missing_from_file", None)
+        missing = getter() if callable(getter) else {}
+        return missing if isinstance(missing, dict) else {}
 
     def _transfer_terms(self):
         params = self.block.params
@@ -951,7 +958,7 @@ class PropertyEditor(QFrame):
     # ── Parameter row ───────────────────────────────────────────
 
     def _add_param_row(self, section, key):
-        value = self.block.params[key]
+        value = self.block.params[key] if key in self.block.params else self._missing_params()[key]
         meta = self._get_param_metadata(key)
         group = self._get_param_group(key, meta)
 

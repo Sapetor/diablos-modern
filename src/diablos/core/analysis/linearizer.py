@@ -12,8 +12,12 @@ import logging
 import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 
+from diablos.blocks.integrator import has_reset
 from diablos.core.analysis.stability import bibo_stability, internal_stability
+from diablos.core.engine.block_names import canonical_fn
+from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.compile_cache import workspace_fingerprint
+from diablos.core.engine.user_states import is_user_dblock
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +131,17 @@ class Linearizer:
         ws_fp = workspace_fingerprint(wm)
         for b in current_blocks:
             engine._resolve_block_params(b, dt, wm, ws_fp)
+
+        for b in current_blocks:
+            if (
+                canonical_fn(b.block_fn) == "Integrator"
+                and not is_user_dblock(b)
+                and has_reset(runtime_params(b))
+            ):
+                raise ValueError(
+                    f"Cannot linearize: {b.name} (Integrator) has an event-triggered state "
+                    "reset, which a linear model cannot represent. Set its reset to none first."
+                )
 
         if not engine.check_compilability(current_blocks, allow_discrete=sampled):
             raise ValueError(

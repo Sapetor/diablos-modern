@@ -64,6 +64,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import signal as _scipy_signal
 
+from diablos.blocks.integrator import has_reset
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.compiled_runner import resolve_solver_method
 from diablos.core.engine.compiled_loops import order_units
@@ -668,6 +669,8 @@ class PythonCodeGenerator:
                         "impulse steps run on the interpreter, not the compiled path",
                     )
                 )
+            elif fn == "Integrator" and has_reset(blk.params):
+                bad.append((blk.name, blk.raw_fn, "an event-triggered state reset is not exported"))
             elif fn in SAMPLED_FNS and not blk.rate > 0:
                 bad.append(
                     (

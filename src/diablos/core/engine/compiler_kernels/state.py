@@ -11,7 +11,9 @@ the BuildContext at the top.
 
 import numpy as np
 
-from diablos.core.engine.compiler_kernels import kernel
+from diablos.blocks.integrator import has_reset, reset_direction, reset_value, resets_to_input
+from diablos.core.engine.compiler_kernels import events, kernel
+from diablos.core.engine.zero_crossing import EventSpec, signal_scalar
 
 
 @kernel("Integrator")
@@ -42,6 +44,49 @@ def build_integrator(ctx):
             dy_vec[start : start + size] = np.atleast_1d(val).flatten()
 
     return exec_integrator
+
+
+@events("Integrator")
+def events_integrator(ctx):
+    """The reset trigger's edge; the update writes the state vector in place.
+
+    The new value is computed from the signals just before the reset, so an
+    ``x0`` input that depends on this state (a restitution gain) reads the
+    impact value, and Integrators reset at one instant do not see each other's
+    new states.
+    """
+    params = ctx.params
+    if not has_reset(params):
+        return []
+    direction = reset_direction(params)
+    start, size = ctx.state_map[ctx.b_name]
+    sources = list(ctx.input_sources) + [None] * 3
+    trigger = sources[1]
+    if not trigger:
+        raise ValueError("the reset input is not connected")
+    x0_source = None
+    if resets_to_input(params):
+        x0_source = sources[2]
+        if not x0_source:
+            raise ValueError("the x0 input is not connected")
+    init_conds = params.get("init_conds", 0.0)
+
+    def _g(t, y, signals):
+        return signal_scalar(signals, trigger)
+
+    def _reset(t, y, signals):
+        y[start : start + size] = reset_value(signals[x0_source] if x0_source else init_conds, size)
+
+    return [
+        EventSpec(
+            block=ctx.b_name,
+            label="reset",
+            func=_g,
+            direction=direction,
+            on_event=_reset,
+            state_reset=True,
+        )
+    ]
 
 
 @kernel("StateSpace", "TransferFcn")

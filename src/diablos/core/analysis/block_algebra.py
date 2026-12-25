@@ -32,6 +32,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from diablos.blocks.integrator import has_reset
+
 MAX_LOOPS = 100
 Signal = Tuple[str, int]  # (block name, output port)
 
@@ -184,6 +186,10 @@ def port_gains(block, n_inputs: int) -> Dict[int, Rational]:
         num, den = signal.ss2tf(a, b, c, d)
         return {0: Rational.of(np.ravel(num), den)}
     if fn == "Integrator":
+        if has_reset(getattr(block, "params", None)):
+            raise AlgebraError(
+                f"{_label(block)} has an event-triggered state reset, so it has no transfer function"
+            )
         _continuous(block)
         return {0: Rational.of([1.0], [1.0, 0.0])}
     if fn == "Deriv":

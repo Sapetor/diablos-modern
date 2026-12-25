@@ -52,6 +52,7 @@ from diablos.core.engine.replay_handlers import (
 from diablos.core.engine.zero_crossing import (
     DEFAULT_MAX_EVENTS,
     ModeHistoryReplayer,
+    StateResetError,
     solve_fixed_step_with_breakpoints,
     solve_with_events,
 )
@@ -633,6 +634,7 @@ def run_compiled_simulation(
     """
     run_start = time_module.perf_counter()
     engine.compiled_run_cancelled = False
+    engine.compiled_run_rejected = False
     monitor = _RunMonitor(cancel_cb, progress_cb, t_span[1])
     engine._compiled_run_monitor = monitor if monitor.active else None
     compile_time = 0.0
@@ -1063,6 +1065,12 @@ def run_compiled_simulation(
         engine.error_msg = tr(
             "Compiled simulation failed: {kind}: {error}", kind=type(e).__name__, error=e
         )
+        if isinstance(e, StateResetError):
+            # The model has no trajectory past this point. The interpreter
+            # would step across it and return a plausible wrong one.
+            engine.compiled_run_rejected = True
+            engine.error_block = e.block
+            truncate_recorders(engine.active_blocks_list or blocks, 0)
         engine.last_solver_diagnostics = {
             "success": False,
             "failure_stage": "exception",

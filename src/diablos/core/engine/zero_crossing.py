@@ -36,6 +36,17 @@ and finishes the run with a fixed step instead -- degraded accuracy, never a
 hang (an adaptive solver turned loose on a chattering system does not finish at
 all: with no event to stop at, its error control drives the step toward machine
 precision).
+
+State resets
+------------
+An event with ``state_reset`` jumps the ODE state itself (an Integrator with a
+reset input). Losing one gives a wrong trajectory, so these events get stricter
+rules than a kink does, all kept in :class:`_StateResets`: a failing hook
+raises, an edge that the root finder does not report (a second event at the same
+instant, a trigger that jumps at a ``Step``, at a sample instant or because of
+another reset) is found by comparing the trigger before and after the instant,
+and resets that accumulate (a bouncing ball coming to rest) stop the run with
+:class:`StateResetAccumulationError` instead of continuing without events.
 """
 
 import logging
@@ -70,6 +81,29 @@ MIN_SEPARATION_FRACTION = 1e-9
 #: that single step, ~1e-22 of the span.
 RESTART_NUDGE_FRACTION = 1e-11
 
+#: Rounds of resets that may set each other off at one instant.
+RESET_CASCADE_LIMIT = 20
+
+#: Two shrinking intervals between resets of one block, the last one shorter
+#: than this fraction of the span, count as accumulating.
+RESET_ACCUMULATION_FRACTION = 1e-6
+
+
+class StateResetError(RuntimeError):
+    """A state reset could not be applied, so the compiled run has no valid result.
+
+    ``block`` is the name of the block whose state should have been reset. The
+    runner reports the error and does not fall back to the interpreter.
+    """
+
+    def __init__(self, block: str, message: str):
+        super().__init__(message)
+        self.block = block
+
+
+class StateResetAccumulationError(StateResetError):
+    """Infinitely many state resets in finite time (Zeno behaviour)."""
+
 
 @dataclass
 class EventSpec:
@@ -98,6 +132,10 @@ class EventSpec:
             driver caps the step size when any such event is present.  Marking a
             genuinely monotonic event keeps that cap (and its cost) away from
             diagrams that only have step/ramp edges.
+        state_reset: True when ``on_event`` writes the ODE state ``y`` in place.
+            ``func`` is then a two-level trigger, positive or not positive (an
+            exact zero is not positive), ``direction`` selects its edge, and
+            errors in ``func`` or ``on_event`` stop the run.
     """
 
     block: str
@@ -107,6 +145,7 @@ class EventSpec:
     on_event: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     on_start: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     monotonic: bool = False
+    state_reset: bool = False
 
     @property
     def name(self) -> str:
@@ -238,8 +277,15 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
 
     def _event(t, y, _spec=spec, _cache=cache):
         try:
-            return float(_spec.func(t, y, _cache.signals(t, y)))
-        except Exception:  # noqa: BLE001 - an event must never break a solve
+            value = float(_spec.func(t, y, _cache.signals(t, y)))
+            if _spec.state_reset and value == 0.0:
+                # Zero belongs to the "not positive" level. scipy would count
+                # a segment that starts at zero as crossing both ways.
+                return -np.finfo(float).tiny
+            return value
+        except Exception as e:  # noqa: BLE001 - an event must never break a solve
+            if _spec.state_reset:
+                raise _reset_failure(_spec, t, e) from e
             logger.debug("Event %s failed to evaluate at t=%s", _spec.name, t, exc_info=True)
             # A constant keeps the sign flat so no spurious crossing is seen.
             return 1.0
@@ -247,6 +293,128 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
     _event.terminal = True
     _event.direction = float(spec.direction)
     return _event
+
+
+def _reset_failure(spec: EventSpec, t: float, error: Exception) -> StateResetError:
+    return StateResetError(
+        spec.block, "state reset of {} failed at t={:.9g} s: {}".format(spec.block, t, error)
+    )
+
+
+class _StateResets:
+    """Edge bookkeeping for the ``state_reset`` events of one run.
+
+    The root finder locates a trigger that crosses zero *inside* a segment. It
+    cannot see a level change that falls between two segments, and segments are
+    split wherever the diagram jumps. So the trigger levels are compared on
+    both sides of every split, and an unreported edge gets its reset there.
+    """
+
+    def __init__(self, specs: List[EventSpec], cache: "_SignalCache", span: float):
+        self._specs = specs
+        self._cache = cache
+        self._span = span
+        self._times: Dict[int, List[float]] = {i: [] for i in range(len(specs))}
+
+    def levels(self, t: float, y) -> List[bool]:
+        """Whether each trigger is positive at ``(t, y)``."""
+        out = []
+        for spec in self._specs:
+            try:
+                out.append(float(spec.func(t, y, self._cache.signals(t, y))) > 0.0)
+            except Exception as e:  # noqa: BLE001 - reported with the block's name
+                raise _reset_failure(spec, t, e) from e
+        return out
+
+    def edges(self, before: List[bool], after: List[bool]) -> List[EventSpec]:
+        """Specs whose trigger edge lies between two level snapshots."""
+        return [
+            spec
+            for spec, was, now in zip(self._specs, before, after)
+            if was != now and (spec.direction == 0 or (spec.direction > 0) == now)
+        ]
+
+    def around(self, model_func, t_event: float, y_event, t_start: float, nudge: float):
+        """Trigger levels just before and just after a root, along the pre-event flow.
+
+        ``t_start`` is the start of the segment the root ended; the first probe
+        does not go behind it.
+        """
+        back = min(nudge, max(0.0, t_event - t_start))
+        dy, _signals = model_func.evaluate(t_event, y_event)
+        dy = np.array(dy, dtype=float)
+        ahead = _nudged(t_event, nudge) - t_event
+        return (
+            self.levels(t_event - back, y_event - back * dy),
+            self.levels(t_event + ahead, y_event + ahead * dy),
+        )
+
+    def settle(self, before: List[bool], t: float, y) -> Tuple[np.ndarray, List[EventSpec]]:
+        """Apply the resets set off by a jump from the ``before`` levels to ``(t, y)``.
+
+        Each round's resets may move other triggers, so this repeats until no
+        trigger has an edge. Returns the settled state and every spec applied.
+        """
+        y = np.array(y, dtype=float)
+        applied: List[EventSpec] = []
+        for _ in range(RESET_CASCADE_LIMIT):
+            now = self.levels(t, y)
+            hit = self.edges(before, now)
+            if not hit:
+                return y, applied
+            _apply_discrete_updates(hit, t, y, self._cache)
+            applied.extend(hit)
+            before = now
+        names = ", ".join(sorted({spec.block for spec in hit}))
+        raise StateResetAccumulationError(
+            hit[0].block,
+            "state resets of {} set each other off without end at t={:.9g} s".format(names, t),
+        )
+
+    def check_accumulation(self, t_event: float, fired, t: float, y) -> None:
+        """Raise when the resets of a fired spec accumulate at ``t_event``.
+
+        A trigger that is still on its fired side after the reset has either
+        been left there on purpose (an external signal) or was not brought
+        back because the reset is smaller than the rounding error of the state.
+        In the second case the next edge is never seen. Two shrinking intervals
+        far below the span identify it.
+        """
+        levels = self.levels(t, y)
+        for i, spec in enumerate(self._specs):
+            if not any(spec is other for other in fired):
+                continue
+            times = self._times[i]
+            times.append(t_event)
+            del times[:-3]
+            still_fired = spec.direction == 0 or levels[i] == (spec.direction > 0)
+            if len(times) < 3 or not still_fired:
+                continue
+            first, second = times[1] - times[0], times[2] - times[1]
+            if second < first and second < RESET_ACCUMULATION_FRACTION * self._span:
+                raise self.accumulation_error(t_event, [spec])
+
+    @staticmethod
+    def accumulation_error(t_event: float, fired) -> StateResetAccumulationError:
+        names = ", ".join(sorted({spec.block for spec in fired}))
+        return StateResetAccumulationError(
+            fired[0].block,
+            "state resets of {} accumulate near t={:.6g} s (infinitely many resets in finite "
+            "time); end the simulation before this time or change the model".format(names, t_event),
+        )
+
+    def guard_error(self, result: "EventSolveResult", t_event: float, fired) -> StateResetError:
+        """The chattering guard's limit, as an error: without events there is no reset."""
+        resets = [spec for spec in fired if spec.state_reset]
+        if resets and result.guard_reason.startswith("chattering"):
+            return self.accumulation_error(t_event, resets)
+        spec = (resets or self._specs)[0]
+        return StateResetError(
+            spec.block,
+            "the state reset of {} needs zero-crossing detection, which stopped: {}".format(
+                spec.block, result.guard_reason
+            ),
+        )
 
 
 def _reset_mode_states(mode_states, frozen: bool) -> None:
@@ -329,7 +497,9 @@ def solve_with_events(
     ``_record_event`` (log, mode snapshot, count), ``_update_chatter_guard``
     (streak / cap bookkeeping), ``_restart_point`` (nudged ``t`` and the state
     one Euler step past the root) and, once the guard trips, ``_disable_events``
-    followed by ``_finish_fixed_step``.
+    followed by ``_finish_fixed_step``.  With ``state_reset`` specs present,
+    :class:`_StateResets` also looks for reset edges at every segment boundary,
+    and a guard trip raises instead of finishing without events.
 
     Args:
         model_func: Compiled RHS with an ``.evaluate(t, y)`` attribute (see
@@ -377,6 +547,10 @@ def solve_with_events(
 
     Returns:
         EventSolveResult
+
+    Raises:
+        StateResetError: a state reset failed, or its events had to be given up.
+        StateResetAccumulationError: the resets accumulate at a finite time.
     """
     if solve_ivp is None:
         from scipy.integrate import solve_ivp as solve_ivp
@@ -413,6 +587,19 @@ def solve_with_events(
         _seed_modes(specs, cache, t0, y0)
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
+    reset_specs = [spec for spec in specs if spec.state_reset]
+    resets = _StateResets(reset_specs, cache, span) if reset_specs else None
+
+    def take_sample(t_hit, t, y):
+        """Sample-instant updates due at ``t_hit``, applied to the state at ``t``."""
+        before = resets.levels(t, y) if resets else None
+        _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, y)
+        if not resets:
+            return y
+        y, applied = resets.settle(before, t, y)
+        if applied:
+            _record_event(result, mode_states, t, applied)
+        return y
 
     loop = _SegmentLoop(idx=0, t_start=t0, y_start=y0.copy())
     bp_i = 0
@@ -424,7 +611,7 @@ def solve_with_events(
         # A restart nudge can carry t_start past a sample instant; take the
         # sample late rather than skip it.
         while bp_i < bps.size and bps[bp_i] <= loop.t_start:
-            _apply_breakpoint(result, on_breakpoint, mode_states, cache, bps[bp_i], loop.y_start)
+            loop.y_start = take_sample(bps[bp_i], loop.t_start, loop.y_start)
             bp_i += 1
         if loop.idx >= n_points:
             break
@@ -455,7 +642,7 @@ def solve_with_events(
             if at_breakpoint:
                 # Sample instant: same t, same y, discrete updates in between.
                 y_end = np.asarray(sol.y, dtype=float)[:, -1].copy()
-                _apply_breakpoint(result, on_breakpoint, mode_states, cache, seg_end, y_end)
+                y_end = take_sample(seg_end, seg_end, y_end)
                 bp_i += 1
                 loop.t_start, loop.y_start = seg_end, y_end
                 if seg_end < tf:
@@ -471,11 +658,23 @@ def solve_with_events(
             result.status = 0
             break
 
+        if resets:
+            before, after = resets.around(model_func, t_event, y_event, loop.t_start, nudge)
+            fired += [s for s in resets.edges(before, after) if not any(s is f for f in fired)]
         _apply_discrete_updates(fired, t_event, y_event, cache)
         _record_event(result, mode_states, t_event, fired)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
         loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge)
         cache.invalidate()
+
+        if resets:
+            loop.y_start, applied = resets.settle(after, loop.t_start, loop.y_start)
+            late = [s for s in applied if not any(s is f for f in fired)]
+            result.event_log[-1][1].extend(spec.name for spec in late)
+            fired += late
+            if result.guard_tripped:
+                raise resets.guard_error(result, t_event, fired)
+            resets.check_accumulation(t_event, fired, loop.t_start, loop.y_start)
 
         if result.guard_tripped and loop.events_active:
             _disable_events(result, loop, mode_states)
@@ -624,15 +823,19 @@ def _apply_discrete_updates(fired: List[EventSpec], t_event: float, y_event, cac
     All hooks see the same signals, evaluated once at the root; the cache is
     dropped afterwards because a hook may have flipped a latch the signals
     depended on.  A failing hook is logged and skipped -- it must not abort
-    the run.
+    the run -- unless it is a state reset, which raises.
     """
     cache.invalidate()
-    signals_at_event = cache.signals(t_event, y_event)
+    # Vector states appear in the signals as views of the state vector; the
+    # copy keeps them at their pre-event values while the hooks write to it.
+    signals_at_event = cache.signals(t_event, np.array(y_event, dtype=float))
     for spec in fired:
         if spec.on_event is not None:
             try:
                 spec.on_event(t_event, y_event, signals_at_event)
-            except Exception:  # noqa: BLE001 - a bad update must not abort the run
+            except Exception as e:  # noqa: BLE001 - a bad update must not abort the run
+                if spec.state_reset:
+                    raise _reset_failure(spec, t_event, e) from e
                 logger.warning("Discrete update for event %s failed at t=%.12g", spec.name, t_event)
     cache.invalidate()
 
@@ -678,11 +881,15 @@ def _update_chatter_guard(
         result.guard_reason = "event cap of {} reached at t={:.6g}s".format(max_events, t_event)
 
 
+def _nudged(t: float, nudge: float) -> float:
+    """``t + nudge``, or one ulp forward when that is lost to rounding at huge ``|t|``."""
+    ahead = t + nudge
+    return ahead if ahead > t else float(np.nextafter(t, np.inf))
+
+
 def _restart_point(model_func, t_event: float, y_event, nudge: float):
     """``(t_start, y_start)`` for the segment after a root: a nudge past it in both coordinates."""
-    t_start = t_event + nudge
-    if not (t_start > t_event):  # nudge lost to rounding at huge |t|: one ulp forward
-        t_start = float(np.nextafter(t_event, np.inf))
+    t_start = _nudged(t_event, nudge)
     y_start = _state_at_restart(model_func, t_event, y_event, t_start - t_event)
     return t_start, y_start
 
@@ -945,11 +1152,13 @@ def _reset_mode_states_frozen(mode_states, frozen: bool) -> None:
 
 
 def _resolve_event(sol, specs, min_separation, y_fallback):
-    """Earliest root in a terminated segment, plus every event at that instant.
+    """Earliest root in a terminated segment, plus every *reported* event at that instant.
 
-    Simultaneous events (two limits reached together, a switch and a saturation
-    on the same signal) all get their discrete update applied, not just the one
-    scipy happened to report last.
+    scipy stops at the first terminal root and reports only that one, even when
+    a second event function has the same root. For a kink that costs nothing
+    (the solver restarts there anyway); a latch update may come one restart
+    late. State resets are not allowed to be missed, so ``_StateResets.around``
+    looks for the others.
     """
     t_event = None
     y_event = None

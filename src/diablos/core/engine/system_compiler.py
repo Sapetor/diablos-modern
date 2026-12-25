@@ -1,6 +1,7 @@
 import logging
 import numpy as np
 from typing import List, Callable, Dict, Any, Tuple
+from diablos.blocks.integrator import has_reset
 from diablos.core.simulation.block import DBlock
 from scipy import signal
 from diablos.core.engine.pde_helpers import (
@@ -29,6 +30,7 @@ from diablos.core.engine.user_states import (
     is_user_dblock,
     user_initial_state,
 )
+from diablos.core.engine.zero_crossing import StateResetError
 
 logger = logging.getLogger(__name__)
 
@@ -639,6 +641,8 @@ class SystemCompiler:
         self.last_has_discrete = False
         # Whether it contains transport delays (the fixed-step gate needs it).
         self.last_has_delay = False
+        # Name of an Integrator whose state is reset at events, or None.
+        self.last_reset_block = None
         self._delay_history = DelayHistory()
 
     def _not_compilable(self, block, reason: str) -> bool:
@@ -710,6 +714,7 @@ class SystemCompiler:
             self.last_incompatibility = None
             self.last_has_discrete = False
             self.last_has_delay = False
+            self.last_reset_block = None
         allowed = self._compilable_names()
         for block in blocks:
             b_type = block.block_fn
@@ -808,6 +813,17 @@ class SystemCompiler:
                         "no compiled kernel",
                     )
                 return self._not_compilable(block, "it has no compiled kernel")
+
+            if fn == "Integrator" and has_reset(runtime_params(block)):
+                # The reset is applied at a located event, nowhere else.
+                if (
+                    not self.zero_crossing_enabled
+                    or str(runtime_params(block).get("zero_crossing", "auto")).lower() == "off"
+                ):
+                    return self._not_compilable(
+                        block, "its state reset needs zero-crossing detection, which is off"
+                    )
+                self.last_reset_block = block.name
 
             if fn not in allowed:
                 if canonical_fn(b_type) in {
@@ -935,6 +951,10 @@ class SystemCompiler:
             try:
                 specs.extend(build_events(ctx))
             except Exception as e:  # noqa: BLE001 - a bad event must not break compilation
+                if ctx.fn == "Integrator" and not is_user_dblock(block):
+                    # Its only event is the state reset: without it the run
+                    # would finish with a wrong trajectory.
+                    raise StateResetError(ctx.b_name, f"state reset of {ctx.b_name}: {e}") from e
                 logger.warning(
                     "Failed to build zero-crossing events for %s (%s): %s", ctx.b_name, ctx.fn, e
                 )
