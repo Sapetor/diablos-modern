@@ -36,9 +36,17 @@ from typing import Any, Dict, Iterable, List, Optional
 import numpy as np
 
 from diablos.core import cli
+from diablos.core.analysis.checkpoint import CheckpointError
 from diablos.core.analysis.resim import harvest_scope_signals, iter_blocks_qualified, root_blocks_of
 
-__all__ = ["Diagram", "SimResult", "SimulationError", "from_builder", "load"]
+__all__ = [
+    "CheckpointError",
+    "Diagram",
+    "SimResult",
+    "SimulationError",
+    "from_builder",
+    "load",
+]
 
 SOLVERS = ("compiled", "interpreter")
 
@@ -263,6 +271,9 @@ class Diagram:
         dt: Optional[float] = None,
         keep_traces: Any = True,
         workers: int = 1,
+        trace_dir: Any = None,
+        checkpoint_dir: Any = None,
+        checkpoint_every: int = 10,
     ) -> Dict[str, Any]:
         """Run a seeded Monte-Carlo ensemble; see ``MonteCarloRunner.run``.
 
@@ -275,7 +286,14 @@ class Diagram:
 
         ``keep_traces=False`` keeps only the streamed statistics (``p5``/``p50``
         /``p95`` are then ``None``); an int K keeps a sample of K runs.
-        ``workers > 1`` runs in that many processes, with identical results.
+        ``workers > 1`` runs in that many processes, with identical results; a
+        script must then make the call under ``if __name__ == "__main__":``.
+        ``trace_dir`` writes the kept traces to ``traces.npy`` in that folder
+        instead of holding them in memory; ``runs`` then reads them from there.
+        ``checkpoint_dir`` saves the progress every ``checkpoint_every`` runs:
+        after an interruption, the same call continues where it stopped, with
+        identical results, or raises :class:`CheckpointError` if the diagram,
+        seed or settings changed.
         """
         from diablos.core.analysis.monte_carlo import MonteCarloRunner
 
@@ -288,6 +306,9 @@ class Diagram:
             samplers=samplers,
             keep_traces=keep_traces,
             workers=workers,
+            trace_dir=trace_dir,
+            checkpoint_dir=checkpoint_dir,
+            checkpoint_every=checkpoint_every,
         )
 
     def sweep(
@@ -297,6 +318,9 @@ class Diagram:
         dt: Optional[float] = None,
         keep_traces: bool = True,
         workers: int = 1,
+        trace_dir: Any = None,
+        checkpoint_dir: Any = None,
+        checkpoint_every: int = 10,
     ) -> Dict[str, Any]:
         """Run a 1-D or 2-D parameter sweep; see ``ParameterSweepRunner.run``.
 
@@ -305,13 +329,23 @@ class Diagram:
         per-value ``metrics``; 2-D: a metric grid). The diagram's parameters
         are restored afterwards. ``keep_traces=False`` drops the 1-D response
         family (2-D sweeps never keep traces); ``workers > 1`` runs in that
-        many processes, with identical results.
+        many processes, as in :meth:`monte_carlo`. ``trace_dir`` writes the 1-D
+        family to ``traces.npy`` in that folder instead of holding it in memory.
+        ``checkpoint_dir`` and ``checkpoint_every`` make the sweep resumable, as
+        in :meth:`monte_carlo`.
         """
         from diablos.core.analysis.parameter_sweep import ParameterSweepRunner
 
         t, dt = self._prepare_batch(t, dt)
         return ParameterSweepRunner(self._dsim).run(
-            list(axes), sim_time=t, sim_dt=dt, keep_traces=keep_traces, workers=workers
+            list(axes),
+            sim_time=t,
+            sim_dt=dt,
+            keep_traces=keep_traces,
+            workers=workers,
+            trace_dir=trace_dir,
+            checkpoint_dir=checkpoint_dir,
+            checkpoint_every=checkpoint_every,
         )
 
     def find_operating_point(

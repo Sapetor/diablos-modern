@@ -11,6 +11,20 @@ Needs only numpy and scipy (no PyQt6). The implementation lives in
 docs/user-guide/python-api.md for the full reference.
 """
 
-from diablos.core.api import Diagram, SimResult, SimulationError, from_builder, load
+from diablos.core.api import (
+    CheckpointError,
+    Diagram,
+    SimResult,
+    SimulationError,
+    from_builder,
+    load,
+)
 
-__all__ = ["Diagram", "SimResult", "SimulationError", "from_builder", "load"]
+__all__ = [
+    "CheckpointError",
+    "Diagram",
+    "SimResult",
+    "SimulationError",
+    "from_builder",
+    "load",
+]

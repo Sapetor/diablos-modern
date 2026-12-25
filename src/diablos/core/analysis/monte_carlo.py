@@ -15,6 +15,7 @@ experiment is bit-reproducible from one master seed. Original block params are
 restored afterwards so the runner never mutates the user's diagram.
 """
 
+import copy
 import logging
 import zlib
 
@@ -30,8 +31,14 @@ from diablos.core.analysis.resim import (
     root_blocks_of,
     validate_target,
 )
+from diablos.core.analysis.checkpoint import make_checkpoint
+from diablos.core.analysis.experiment_storage import ExperimentStorage
 from diablos.core.analysis.parallel import run_indexed
-from diablos.core.analysis.streaming import EnsembleAccumulator, reduce_run
+from diablos.core.analysis.streaming import (
+    EnsembleAccumulator,
+    reduce_run,
+    trace_sample_indices,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +81,9 @@ class MonteCarloRunner:
         cancel_cb=None,
         keep_traces=True,
         workers=1,
+        trace_dir=None,
+        checkpoint_dir=None,
+        checkpoint_every=10,
     ):
         """Run ``n_runs`` simulations and aggregate ensemble statistics.
 
@@ -106,10 +116,34 @@ class MonteCarloRunner:
                 ``> 1`` runs on a spawn-based process pool (see
                 :mod:`diablos.core.analysis.parallel`). Results are bit-identical for the
                 same master seed whatever the worker count.
+            trace_dir: folder for the kept traces (created if missing). They are
+                written there run by run instead of being held in memory, and
+                ``runs`` is a :class:`~diablos.core.analysis.trace_store.DiskTraces`
+                over ``<trace_dir>/traces.npy``; every value, percentiles
+                included, is bit-identical to the in-memory result. Needs
+                ``keep_traces`` other than ``False``/``0``. A cancelled ensemble
+                leaves ``traces.npy.part`` (which its partial result reads); a
+                failed one leaves neither. Raises ``FileExistsError`` before the
+                first run if the folder already holds traces.
+            checkpoint_dir: folder for ``checkpoint.npz``, which lets the same
+                call continue after an interruption (cancel, exception, killed
+                process) with a result bit-identical to an uninterrupted one.
+                It is written every ``checkpoint_every`` completed runs and
+                deleted when the ensemble completes; the finished files in
+                ``trace_dir`` stay and make a repeated call raise
+                ``FileExistsError``. ``workers`` may change between calls; if
+                anything that affects the numbers did (the contents of a
+                block's ``data_file`` included), or the file is damaged,
+                ``CheckpointError`` is raised before the first run. Kept traces
+                go to ``trace_dir``, or without one to this folder until the
+                ensemble completes; an exception then does not delete them. All
+                sampler draws are made before the first run.
 
         Returns:
             An ensemble-result dict (see :meth:`_aggregate`).
         """
+        if trace_dir is not None and int(keep_traces or 0) <= 0:
+            raise ValueError("trace_dir needs kept traces; use keep_traces=True or a run count")
         dsim = self.dsim
         sim_time = float(sim_time if sim_time is not None else getattr(dsim, "sim_time", 1.0))
         sim_dt = float(sim_dt if sim_dt is not None else getattr(dsim, "sim_dt", 0.01))
@@ -131,8 +165,13 @@ class MonteCarloRunner:
             if samplers:
                 prng = np.random.default_rng(derive_seed(master_seed, i, "__params__"))
                 for (bn, pn), spec in samplers.items():
+                    # Copied because a callable may reuse one buffer, and the
+                    # value is still needed after the next draw (process pool,
+                    # checkpoint).
                     out[(bn, pn)] = (
-                        spec(prng) if callable(spec) else float(prng.uniform(spec[0], spec[1]))
+                        copy.deepcopy(spec(prng))
+                        if callable(spec)
+                        else float(prng.uniform(spec[0], spec[1]))
                     )
             return out
 
@@ -162,39 +201,62 @@ class MonteCarloRunner:
                 samplers[key] = bounds
             original[key] = b.params[pn]
 
-        acc = EnsembleAccumulator(n_runs, keep_traces=keep_traces)
-        try:
-            run_indexed(
+        kept = trace_sample_indices(n_runs, keep_traces)
+        checkpoint = None
+        if checkpoint_dir is not None:
+            assignments = [assignments_for(i) for i in range(n_runs)]
+            assignments_for = assignments.__getitem__
+            checkpoint = make_checkpoint(
+                checkpoint_dir,
+                checkpoint_every,
                 dsim,
-                n_runs,
-                assignments_for,
-                acc.add,
                 sim_time,
                 sim_dt,
-                keep_signals=True,  # per-timestep statistics need every trace once
-                workers=workers,
-                progress_cb=progress_cb,
-                cancel_cb=cancel_cb,
-                label="Monte-Carlo run",
+                assignments,
+                kind="monte_carlo",
+                n_runs=n_runs,
+                seed=master_seed,
+                traces=["all" if kept is None else sorted(kept), trace_dir is not None],
             )
-        finally:
-            for (bn, pn), val in original.items():
-                b = blocks_by_name.get(bn)
-                if b is None:
-                    continue
-                if val is None:
-                    b.params.pop(pn, None)
-                else:
-                    b.params[pn] = val
-                # Keep exec_params in sync with params (restore the original value
-                # rather than dropping the key) so the diagram is left untouched.
-                if getattr(b, "exec_params", None) is not None:
-                    if val is None:
-                        b.exec_params.pop(pn, None)
-                    else:
-                        b.exec_params[pn] = val
 
-        return acc.result()
+        with ExperimentStorage(
+            n_runs, trace_dir, "monte_carlo", checkpoint, keep_traces=kept is None or bool(kept)
+        ) as storage:
+            acc = EnsembleAccumulator(n_runs, keep_traces=keep_traces, store=storage.store)
+            start = storage.attach(acc)
+            try:
+                run_indexed(
+                    dsim,
+                    n_runs,
+                    assignments_for,
+                    storage.record,
+                    sim_time,
+                    sim_dt,
+                    keep_signals=True,  # per-timestep statistics need every trace once
+                    workers=workers,
+                    progress_cb=progress_cb,
+                    cancel_cb=cancel_cb,
+                    label="Monte-Carlo run",
+                    start=start,
+                )
+            finally:
+                for (bn, pn), val in original.items():
+                    b = blocks_by_name.get(bn)
+                    if b is None:
+                        continue
+                    if val is None:
+                        b.params.pop(pn, None)
+                    else:
+                        b.params[pn] = val
+                    # Keep exec_params in sync with params (restore the original value
+                    # rather than dropping the key) so the diagram is left untouched.
+                    if getattr(b, "exec_params", None) is not None:
+                        if val is None:
+                            b.exec_params.pop(pn, None)
+                        else:
+                            b.exec_params[pn] = val
+
+            return storage.finish(acc.result, "runs")
 
     def _harvest(self):
         """Read each Scope's trace(s) into {signal_name: 1-D ndarray} + timeline."""

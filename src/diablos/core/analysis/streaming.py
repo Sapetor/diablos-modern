@@ -22,6 +22,16 @@ form. They are computed exactly from the full trace matrix when every trace is
 kept (``keep_traces=True``, the GUI default) and are reported as ``None``
 otherwise -- no silent approximation. Viewers fall back to a mean +/- std band.
 
+Both accumulators take an optional ``store``
+(:class:`diablos.core.analysis.trace_store.TraceStore`). Kept traces then go to
+its file instead of memory, and the percentiles are computed from the file a
+block of columns at a time, with bit-identical results.
+
+``state()`` and ``restore()`` move an accumulator to a checkpoint and back
+(:mod:`diablos.core.analysis.checkpoint`): JSON data plus raw float64 arrays, so
+folding continues bit for bit. Traces held in memory are not part of the state;
+an accumulator that keeps traces needs a ``store`` to be checkpointed.
+
 Common-length caveat: like the old batch code, results are truncated to the
 shortest run (and the signals present in every successful run). Per-run
 metrics are computed at each run's own length; if a later run turns out to be
@@ -37,6 +47,7 @@ import math
 import numpy as np
 
 from diablos.core.analysis.resim import OUTCOME_METRICS
+from diablos.core.analysis.trace_store import column_percentiles, row_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +119,8 @@ class _SignalStats:
     offset relative to its spread (catastrophic cancellation otherwise).
     """
 
-    __slots__ = ("shift", "mean", "m2", "lo", "hi", "metrics", "traces")
+    MOMENTS = ("shift", "mean", "m2", "lo", "hi")
+    __slots__ = MOMENTS + ("metrics", "traces")
 
     def __init__(self):
         self.shift = None
@@ -135,8 +147,9 @@ class EnsembleAccumulator:
     (gaps allowed after a cancellation); call :meth:`result` at the end.
     """
 
-    def __init__(self, n_runs, keep_traces=True):
+    def __init__(self, n_runs, keep_traces=True, store=None):
         self.keep_traces = keep_traces
+        self.store = store
         self._keep_idx = trace_sample_indices(n_runs, keep_traces)
         self._all_traces = self._keep_idx is None
         self.n_runs = 0
@@ -145,8 +158,13 @@ class EnsembleAccumulator:
         self.L = None  # common length so far
         self.timeline = None
         self.stats = {}
-        self.kept_indices = []  # run indices whose trace is in stats[*].traces
+        self.kept_indices = []  # run indices whose trace is in stats[*].traces (or store)
         self._metric_lengths = []  # length each ok run's metrics were computed at
+
+    @property
+    def row_index(self):
+        """The run index of each row of ``runs``."""
+        return list(self.kept_indices)
 
     def _keeps(self, index):
         return self._all_traces or index in self._keep_idx
@@ -204,8 +222,49 @@ class EnsembleAccumulator:
                 st.m2 += delta * ((x - st.shift) - st.mean)
                 np.minimum(st.lo, x, out=st.lo)
                 np.maximum(st.hi, x, out=st.hi)
-            if keep:
+            if keep and self.store is None:
                 st.traces.append(rec["signals"][nm])
+        if keep and self.store is not None:
+            self.store.put(len(self.kept_indices) - 1, rec["signals"], self.names, L)
+
+    def state(self):
+        """``(json_data, arrays)`` that :meth:`restore` continues from."""
+        names = None if self.names is None else sorted(self.names)
+        meta = {
+            "n_runs": self.n_runs,
+            "n_ok": self.n_ok,
+            "names": names,
+            "L": self.L,
+            "kept_indices": list(self.kept_indices),
+            "metric_lengths": list(self._metric_lengths),
+        }
+        arrays = {} if self.timeline is None else {"timeline": self.timeline}
+        for s, nm in enumerate(names or ()):
+            st = self.stats[nm]
+            rows = [[m[k] for k in OUTCOME_METRICS] for m in st.metrics]
+            arrays[f"s{s}_metrics"] = np.array(rows, dtype=float).reshape(-1, len(OUTCOME_METRICS))
+            if st.mean is not None:
+                for part in _SignalStats.MOMENTS:
+                    arrays[f"s{s}_{part}"] = getattr(st, part)
+        return meta, arrays
+
+    def restore(self, meta, arrays):
+        """Continue from :meth:`state` (on a new accumulator with the same arguments)."""
+        names = meta["names"]
+        self.n_runs = meta["n_runs"]
+        self.n_ok = meta["n_ok"]
+        self.names = None if names is None else set(names)
+        self.L = meta["L"]
+        self.kept_indices = list(meta["kept_indices"])
+        self._metric_lengths = list(meta["metric_lengths"])
+        self.timeline = None if names is None else arrays["timeline"]
+        for s, nm in enumerate(names or ()):
+            st = self.stats[nm] = _SignalStats()
+            rows = arrays[f"s{s}_metrics"].tolist()
+            st.metrics = [dict(zip(OUTCOME_METRICS, row)) for row in rows]
+            if f"s{s}_mean" in arrays:
+                for part in _SignalStats.MOMENTS:
+                    setattr(st, part, arrays[f"s{s}_{part}"])
 
     def result(self):
         """The ensemble-result dict (see ``MonteCarloRunner._aggregate``)."""
@@ -227,9 +286,15 @@ class EnsembleAccumulator:
             # Ok runs that predate the signal set narrowing still count: every
             # ok run had this signal (names is an intersection), so n_ok rows.
             n = self.n_ok
-            M = np.vstack([t[:L] for t in st.traces]) if st.traces else None
+            if self.store is not None:
+                M = self.store.view(nm, L) if self.kept_indices else None
+            else:
+                M = np.vstack([t[:L] for t in st.traces]) if st.traces else None
             if stale and M is not None and self._all_traces:
-                metrics = {k: fn(M) for k, fn in OUTCOME_METRICS.items()}
+                if self.store is not None:
+                    metrics = row_metrics(M)
+                else:
+                    metrics = {k: fn(M) for k, fn in OUTCOME_METRICS.items()}
             else:
                 if stale:
                     logger.warning(
@@ -252,9 +317,12 @@ class EnsembleAccumulator:
                 "metrics": metrics,
             }
             if self._all_traces and M is not None:
-                sig["p5"] = np.percentile(M, 5, axis=0)
-                sig["p50"] = np.percentile(M, 50, axis=0)
-                sig["p95"] = np.percentile(M, 95, axis=0)
+                if self.store is not None:
+                    sig["p5"], sig["p50"], sig["p95"] = column_percentiles(M)
+                else:
+                    sig["p5"] = np.percentile(M, 5, axis=0)
+                    sig["p50"] = np.percentile(M, 50, axis=0)
+                    sig["p95"] = np.percentile(M, 95, axis=0)
             out["signals"][nm] = sig
         return out
 
@@ -267,11 +335,12 @@ class SweepAccumulator:
     per grid point, so memory is ``O(n_points)`` rather than ``O(n_points * L)``.
     """
 
-    def __init__(self, mode, shape, keep_traces=True):
+    def __init__(self, mode, shape, keep_traces=True, store=None):
         self.mode = mode
         self.shape = tuple(shape)
         self.n_points = int(np.prod(self.shape))
         self.keep_traces = bool(keep_traces) and mode == "1d"
+        self.store = store if self.keep_traces else None
         self.n_ok = 0
         self.names = None
         self.L = None
@@ -279,6 +348,11 @@ class SweepAccumulator:
         self.metrics = {}  # signal -> {metric: ndarray(n_points) NaN-filled}
         self.traces = {}  # signal -> {point_index: trace}
         self._metric_lengths = []
+
+    @property
+    def row_index(self):
+        """The point index of each row of ``traces`` (failed points have NaN rows)."""
+        return list(range(self.n_points))
 
     def add(self, k, rec):
         if rec is None:
@@ -304,8 +378,37 @@ class SweepAccumulator:
         for nm in self.names:
             for m, v in rec["metrics"][nm].items():
                 self.metrics[nm][m][k] = v
-            if self.keep_traces and rec.get("signals") is not None:
+            if self.keep_traces and self.store is None and rec.get("signals") is not None:
                 self.traces[nm][k] = rec["signals"][nm]
+        if self.store is not None and self.L:
+            self.store.put(k, rec["signals"], self.names, self.L)
+
+    def state(self):
+        """``(json_data, arrays)`` that :meth:`restore` continues from."""
+        names = None if self.names is None else sorted(self.names)
+        meta = {
+            "n_ok": self.n_ok,
+            "names": names,
+            "L": self.L,
+            "metric_lengths": list(self._metric_lengths),
+        }
+        arrays = {} if self.timeline is None else {"timeline": self.timeline}
+        for s, nm in enumerate(names or ()):
+            arrays[f"s{s}_metrics"] = np.stack([self.metrics[nm][m] for m in OUTCOME_METRICS])
+        return meta, arrays
+
+    def restore(self, meta, arrays):
+        """Continue from :meth:`state` (on a new accumulator with the same arguments)."""
+        names = meta["names"]
+        self.n_ok = meta["n_ok"]
+        self.names = None if names is None else set(names)
+        self.L = meta["L"]
+        self._metric_lengths = list(meta["metric_lengths"])
+        self.timeline = None if names is None else arrays["timeline"]
+        for s, nm in enumerate(names or ()):
+            rows = arrays[f"s{s}_metrics"]
+            self.metrics[nm] = {m: row.copy() for m, row in zip(OUTCOME_METRICS, rows)}
+            self.traces[nm] = {}
 
     def fill(self, result):
         """Write ``timeline`` and ``signals`` into the sweep ``result`` dict."""
@@ -314,17 +417,25 @@ class SweepAccumulator:
         L = self.L
         result["timeline"] = np.asarray(self.timeline[:L], dtype=float)
         stale = any(m != L for m in self._metric_lengths)
+        if self.store is not None:
+            self.store.pad_to(self.n_points)
         for nm in sorted(self.names):
             metrics = self.metrics[nm]
             entry = {}
             if self.keep_traces:
-                M = np.full((self.n_points, L), np.nan)
-                for k, tr_ in self.traces[nm].items():
-                    M[k] = tr_[:L]
+                if self.store is not None:
+                    M = self.store.view(nm, L)
+                else:
+                    M = np.full((self.n_points, L), np.nan)
+                    for k, tr_ in self.traces[nm].items():
+                        M[k] = tr_[:L]
                 entry["traces"] = M
                 if stale:
                     with np.errstate(all="ignore"):
-                        metrics = {m: fn(M) for m, fn in OUTCOME_METRICS.items()}
+                        if self.store is not None:
+                            metrics = row_metrics(M)
+                        else:
+                            metrics = {m: fn(M) for m, fn in OUTCOME_METRICS.items()}
             elif stale:
                 logger.warning(
                     "Sweep runs have different lengths; metrics of %r were computed "

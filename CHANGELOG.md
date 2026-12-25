@@ -4,8 +4,11 @@ All notable changes to DiaBloS will be documented in this file.
 
 ## [Unreleased]
 
+- Resume an interrupted Monte Carlo ensemble or parameter sweep from the Python API with `checkpoint_dir`. The result is bit-identical to an uninterrupted run, and a checkpoint of a different diagram, seed or setting is rejected. See [Resuming an interrupted study](docs/user-guide/python-api.md#resuming-an-interrupted-study).
+- Keep the traces of large Monte Carlo ensembles and 1-D sweeps on disk with `trace_dir` in the Python API. Percentiles stay exact and all results match the in-memory ones. See [Traces on disk](docs/user-guide/python-api.md#traces-on-disk).
 - Open a negative feedback return at a Sum or PID for gain and phase margins. The saved diagram keeps its original wiring.
 - Linearize single-rate digital controllers and continuous plants together. Inspect discrete poles, frequency responses and sample-by-sample responses, and retain the sample period in exported models.
+- Fix parallel Monte Carlo ensembles whose callable sampler returns the same array each time: every run now gets the value drawn for it.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
 

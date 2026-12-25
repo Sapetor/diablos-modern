@@ -121,11 +121,15 @@ branches (see git log). Still open, both architectural:
     then.
   - Drop the legacy `lib/icons/*.png` lookup in `core/simulation/menu_block.py`
     (no such files are tracked) once nothing calls it.
-- [ ] **Experiments: disk-backed traces and resumable runs.** Streaming
+- [x] **Experiments: disk-backed traces and resumable runs.** Streaming
   statistics, `keep_traces` and process-pool `workers` are done (2026-10-29,
-  `src/diablos/core/analysis/streaming.py`, `parallel.py`). Still open: write kept traces to
-  memmap/`.npz` (exact chunked percentiles), and checkpoint the accumulator +
-  next run index keyed by a hash of diagram/seed/settings. (The process pool
+  `src/diablos/core/analysis/streaming.py`, `parallel.py`). Disk-backed traces are done
+  (2026-12-25, `trace_dir=`, `trace_store.py`, `experiment_storage.py`; tests in
+  `tests/unit/test_disk_traces.py`). Resumable runs are done (2026-12-25,
+  `checkpoint_dir=`, `checkpoint.py`: accumulator state + next run index, tied to
+  a fingerprint of diagram/seed/settings; tests in
+  `tests/unit/test_resumable_experiments.py`). Both are Python API only; the
+  dialogs have no option for them. (The process pool
   inside a PyInstaller bundle is now checked: `DiaBloS self-test` runs a
   2-worker ensemble, verified on a local macOS arm64 build 2026-10-29 and run
   on every release build by `tools/smoke_test_bundle.sh`.)

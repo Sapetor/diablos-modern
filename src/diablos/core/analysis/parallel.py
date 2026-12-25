@@ -188,8 +188,9 @@ def run_indexed(
     progress_cb=None,
     cancel_cb=None,
     label="run",
+    start=0,
 ):
-    """Run ``n`` simulations; feed ``on_record(index, record|None)`` in index order.
+    """Run simulations ``start``..``n - 1``; feed ``on_record(index, record|None)`` in order.
 
     Args:
         dsim: the diagram (used directly when ``workers <= 1``; serialized for
@@ -199,8 +200,10 @@ def run_indexed(
             increasing index order; ``record`` is ``None`` for a failed run.
         keep_signals: forwarded to :func:`reduce_run`.
         workers: ``<= 1`` in-process; ``> 1`` spawn process pool.
-        progress_cb: ``callable(done, total)`` as runs complete.
+        progress_cb: ``callable(done, total)`` as runs complete; ``done``
+            includes the ``start`` runs that an earlier session completed.
         cancel_cb: ``callable() -> bool``; when true, stop early.
+        start: index of the first run to execute.
 
     In-process mode applies assignments to ``dsim``'s blocks directly; the
     caller is responsible for snapshotting/restoring them.
@@ -208,7 +211,7 @@ def run_indexed(
     Returns the number of runs completed (released to ``on_record``).
     """
     workers = int(workers or 1)
-    if workers <= 1 or n <= 1:
+    if workers <= 1 or n - start <= 1:
         return _run_inprocess(
             dsim,
             n,
@@ -220,6 +223,7 @@ def run_indexed(
             progress_cb,
             cancel_cb,
             label,
+            start,
         )
     return _run_pool(
         dsim,
@@ -229,10 +233,11 @@ def run_indexed(
         sim_time,
         sim_dt,
         keep_signals,
-        min(workers, n),
+        min(workers, n - start),
         progress_cb,
         cancel_cb,
         label,
+        start,
     )
 
 
@@ -247,10 +252,11 @@ def _run_inprocess(
     progress_cb,
     cancel_cb,
     label,
+    start,
 ):
     blocks_by_name = dict(iter_blocks_qualified(root_blocks_of(dsim)))
     done = 0
-    for i in range(n):
+    for i in range(start, n):
         if cancel_cb is not None and cancel_cb():
             logger.info("Experiment cancelled after %d/%d %ss", i, n, label)
             break
@@ -282,6 +288,7 @@ def _run_pool(
     progress_cb,
     cancel_cb,
     label,
+    start,
 ):
     ctx = multiprocessing.get_context("spawn")
     cancel_event = ctx.Event()
@@ -296,9 +303,7 @@ def _run_pool(
     # released, so the buffer of out-of-order records stays O(workers).
     window = 2 * workers
     buffered = {}
-    next_release = 0
-    next_submit = 0
-    completed = 0
+    next_release = next_submit = completed = start
     released = 0
     pending = set()
     cancelled = False

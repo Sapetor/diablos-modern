@@ -275,6 +275,8 @@ All of this is in `src/diablos/core/analysis/`:
 | `monte_carlo.py` | `MonteCarloRunner`, `derive_seed` |
 | `parameter_sweep.py` | `ParameterSweepRunner` |
 | `streaming.py` | Per-run reduction and streaming accumulators (Welford mean/std, min/max, metrics) |
+| `trace_store.py`, `experiment_storage.py` | Kept traces in a file instead of memory (`trace_dir`, [Python API](python-api.md#traces-on-disk) only), exact percentiles computed in chunks |
+| `checkpoint.py` | Progress file of an interrupted experiment and the fingerprint it is tied to (`checkpoint_dir`, [Python API](python-api.md#resuming-an-interrupted-study) only) |
 | `parallel.py` | In-process loop or spawn process pool (`workers`), results released in run order |
 | `linearizer.py` | Numeric Jacobian linearization producing A/B/C/D |
 | `control_system_analyzer.py`, `analyzers/` | Bode, Nyquist, root locus, LQR |
