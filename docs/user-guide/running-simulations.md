@@ -325,19 +325,29 @@ Python without changing the numerics:
 | Nonlinear | Saturation |
 | Routing | Mux, Demux |
 | State | Integrator, TranFn, StateSpace, PID |
+| Delay | TransportDelay (constant positive delay, adaptive solver) |
 | Sampled | ZeroOrderHold, DiscreteTranFn, DiscreteStateSpace; TranFn, StateSpace, PID, Integrator, Deriv with a sample time |
 | Sinks | Scope, Display, Terminator |
 
 Sampled blocks run as on the fast solver: integration stops at each sample
-instant, they update there and hold their output in between. Algebraic loops
-are solved inside the script.
+instant, they update there and hold their output in between. A transport delay
+also runs as on the fast solver, with a stop at every multiple of the delay.
+Algebraic loops are solved inside the script.
 
 Anything else — Noise, Hysteresis, MathFunction, RateLimiter, the PDE/Field
 families, the optimization primitives — makes the export stop with a dialog
 listing the offending blocks by name, rather than emitting a script that
 quietly computes something else. The same applies to a `Step` set to *impulse*
-(it runs on the interpreter, not the compiled path) and to a sample time on a
-block that cannot be sampled.
+(it runs on the interpreter, not the compiled path), to a sample time on a
+block that cannot be sampled, to a transport delay under the fixed-step
+`Euler`/`RK4` settings, and to sampled blocks that feed each other at the same
+instant (a discrete controller and a ZOH in a loop with no continuous plant, or
+one sampled `RK4` Integrator round a Gain). Any other single sampled block that
+feeds itself exports with a warning: the script repeats the fast solver, which
+reads that feedback one sample late. A jump delayed exactly onto a sample
+instant, or passed through two transport delays, also gives a warning, because
+the fast solver is inaccurate there. The menu command shows warnings in a dialog
+after writing the file.
 
 ## Troubleshooting
 

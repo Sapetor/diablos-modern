@@ -11,6 +11,7 @@ All notable changes to DiaBloS will be documented in this file.
 - Fix parallel Monte Carlo ensembles whose callable sampler returns the same array each time: every run now gets the value drawn for it.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
+- Export diagrams with a constant TransportDelay, or a sampled Integrator set to RK4, as standalone Python scripts. The scripts reproduce the fast solver's result. Loops of two or more sampled blocks with no continuous plant are still refused, and so is a sampled RK4 Integrator that feeds itself; the message now names the blocks in the loop and the reason. Any other single sampled block that feeds itself still exports. The script then repeats the fast solver's result, which reads that feedback one sample late, and the export now shows a warning. The export also warns about two transport-delay cases that the fast solver itself gets wrong: a jump delayed exactly onto a sample instant, and a jump that passes through two delays. File > Export > Export as Python Script shows these warnings after writing the file.
 
 ## [1.2.0] - 2026-12-14
 
