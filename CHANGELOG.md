@@ -8,6 +8,7 @@ All notable changes to DiaBloS will be documented in this file.
 - Linearize single-rate digital controllers and continuous plants together. Inspect discrete poles, frequency responses and sample-by-sample responses, and retain the sample period in exported models.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
+- Diagrams with an inherited-rate discrete block inside a Subsystem now run on the fast solver, as the same diagram does without the Subsystem. A fallback message names a nested block by its path, such as `Subsystem4/discretetranfn2`.
 
 ## [1.2.0] - 2026-12-14
 

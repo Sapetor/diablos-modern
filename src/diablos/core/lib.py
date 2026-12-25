@@ -949,6 +949,18 @@ class DSim:
 
         return True
 
+    def _is_compilable(self, root_blocks) -> bool:
+        """Whether the fast solver accepts the diagram, judged on its flattened blocks.
+
+        The engine resolves inherited sample times on its flattened list
+        (``SimulationEngine.propagate_sample_times``). Blocks inside a
+        Subsystem are cloned for that list and the originals never receive a
+        rate, so checking ``root_blocks`` would report an inherited rate as
+        unresolved. ``root_blocks`` is used only before the engine has been
+        initialized.
+        """
+        return self.engine.check_compilability(self.engine.active_blocks_list or root_blocks)
+
     def execution_batch(self, progress_cb=None, cancel_cb=None, defer_plots=False) -> None:
         """Run the entire simulation as fast as possible.
 
@@ -977,7 +989,7 @@ class DSim:
 
         _tb1 = time.time()
         root_blocks, root_lines = self.get_root_context()
-        compilable = self.engine.check_compilability(root_blocks) if use_fast else False
+        compilable = self._is_compilable(root_blocks) if use_fast else False
         logger.debug(f"[TIMING] check_compilability: {time.time() - _tb1:.3f}s")
 
         if use_fast and compilable:
@@ -1132,7 +1144,7 @@ class DSim:
 
             # Run batch (compiled or interpreter)
             use_fast = getattr(self, "use_fast_solver", True)
-            compilable = self.engine.check_compilability(root_blocks) if use_fast else False
+            compilable = self._is_compilable(root_blocks) if use_fast else False
 
             if cancel_cb is not None and cancel_cb():
                 self.execution_initialized = False
