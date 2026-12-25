@@ -145,6 +145,22 @@ outport.name = f"outport{outport_idx}"  # CRITICAL: Update name to match port in
 
 **Lesson**: When creating Inport/Outport blocks programmatically, always explicitly set the `name` attribute to match the 1-based port index (`inport1`, `inport2`, `outport1`, `outport2`). The `name` is used by the flattener to resolve signal paths through subsystems.
 
+### Run-Time Attributes Live on the Flattened Clones (December 2026)
+
+**Problem**: a diagram fell back to the interpreter with "its sample time is
+unresolved" only when the inheriting block sat inside a Subsystem.
+
+**Root Cause**: the flattener deep-copies the blocks of a Subsystem, and
+`propagate_sample_times` writes `effective_sample_time` on the copies in
+`engine.active_blocks_list`. The compilability check read the originals, which
+stay at -1. In a flat diagram the active list holds the originals themselves,
+so flat tests cannot detect this.
+
+**Lesson**: after `initialize_execution`, read run-time attributes
+(`effective_sample_time`, `hierarchy`, resolved `exec_params`) from
+`engine.active_blocks_list`, and test each such reader with the block inside a
+Subsystem.
+
 ---
 
 ## Block Parameter Naming

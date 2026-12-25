@@ -41,6 +41,9 @@ checkable (2026-10-02 pass noted per item).
   instant and runs the transcribed difference equations; matches the compiled
   run exactly on S1a and the staircase. Still refused: a cycle of sampled
   blocks through feedthrough blocks, a sampled RK4 Integrator.
+  Inherited rates inside a Subsystem done (2026-12-25): the check that picks
+  the engine reads the flattened blocks, where inherited rates are resolved;
+  tests in `tests/regression/test_subsystem_inherited_rates.py`.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:

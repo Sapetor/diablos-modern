@@ -18,7 +18,7 @@ Every run goes through exactly one of two engines. The choice is automatic:
 ```
 DSim.execution_batch()                                      src/diablos/core/lib.py
   ├─ use_fast_solver (View menu, default True)  and
-  │  engine.check_compilability(blocks_list) == True
+  │  engine.check_compilability(active_blocks_list) == True    (the flattened blocks)
   │     → compiled path      src/diablos/core/engine/compiled_runner.py
   └─ otherwise
         → interpreter path   src/diablos/core/lib.py::_interpreter_step
@@ -196,6 +196,12 @@ Under a fixed-step solver (`Euler`/`RK4` in Simulation settings) the same
 holders run on the output grid plus every sample instant
 (`zero_crossing.solve_fixed_step_with_breakpoints`): an instant between grid
 points ends a shortened step exactly there, and the next step resumes from it.
+
+Inheritance crosses Subsystem boundaries in both directions, at any nesting
+depth, because `propagate_sample_times` runs on the flattened diagram. The
+resolved rates are written to the flattened copies; the blocks inside the
+user's Subsystem keep `effective_sample_time = -1`
+(`tests/regression/test_subsystem_inherited_rates.py`).
 
 What still sends the diagram to the interpreter: a sampled block whose rate
 stays unresolved; and `FirstOrderHold` and `RateTransition`, which run every
@@ -405,7 +411,9 @@ on `self` (see the Block Contract in `CLAUDE.md`). The lifecycle:
 `compiled_runner.run_compiled_simulation()` does four things:
 
 1. **Resolve and check.** Parameters are resolved for the flattened block list,
-   then `SystemCompiler.check_compilability()` runs again on it.
+   then `SystemCompiler.check_compilability()` runs again on it. The first
+   check, in `DSim`, reads the same flattened list, because inherited sample
+   times are resolved only there (section 3).
 2. **Compile.** `SimulationEngine._compile_system_cached()` builds (or reuses)
    `model_func`, `y0`, `state_map`, `block_matrices`. The cache is a single slot
    keyed on a fingerprint of the topology, the parameters and `dt`, because the
@@ -477,7 +485,8 @@ interpolates linearly between fixed steps, which is first order: on
 `check_compilability` records the first blocking block on
 `SystemCompiler.last_incompatibility`, formatted
 `"<block name> (<block_fn>): <reason>"` and reachable as
-`SimulationEngine.get_compile_fallback_reason()`. Three places surface it:
+`SimulationEngine.get_compile_fallback_reason()`. A block inside a Subsystem is
+named by its path, e.g. `Subsystem4/discretetranfn2`. Three places surface it:
 
 * **Property panel** — with nothing selected, the inspector's *Solver* section
   shows an `interpreter_because` row carrying that string

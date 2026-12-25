@@ -106,10 +106,12 @@ for 2e-12. Acceptance: `scripts/benchmarks/pathsim/s1_sampled_data.py`.
   so a ZOH behind a Hysteresis samples the seeded mode and a Hysteresis behind
   a ZOH ends up seeded from the first sample (it had kept the empty holder's
   mode for the whole run). Tests: `tests/regression/test_t0_initialization.py`.
-- **Inherited rates inside a Subsystem.** The root-level gate in
-  `DSim.execution_batch` sees the unflattened block, whose
-  `effective_sample_time` is not resolved, so an inherited-rate DiscreteTF in a
-  subsystem falls back as "unresolved". Conservative, undocumented elsewhere.
+- ~~**Inherited rates inside a Subsystem.**~~ Closed 2026-12-25: the check in
+  `DSim.execution_batch` and `DSim.run_tuning_simulation` read the unflattened
+  blocks, whose `effective_sample_time` is never resolved, so an inherited-rate
+  DiscreteTF in a subsystem fell back as "unresolved". Both now call
+  `DSim._is_compilable`, which checks `engine.active_blocks_list`, the list the
+  runner compiles. Tests: `tests/regression/test_subsystem_inherited_rates.py`.
 
 ## Risks
 
