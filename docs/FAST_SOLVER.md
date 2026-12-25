@@ -137,7 +137,10 @@ def events_myblock(ctx):
 the compiled RHS; the runner never learns about individual block types. An
 `EventSpec` may also carry `on_event` (a discrete update applied at the root --
 this is how the relay latch flips), `on_start` (reconcile a mode with the
-initial condition), `direction`, and `monotonic`.
+initial condition), `on_jump` (the same wherever signals jump later: at a sample
+instant, or when another block's event fires), `direction`, and `monotonic`.
+A block that holds a latch needs `on_jump`, because a jump over its threshold
+has no root to locate.
 
 ### The restart algorithm
 

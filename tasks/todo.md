@@ -52,6 +52,15 @@ checkable (2026-10-02 pass noted per item).
   refuse the loop, as is done for two or more sampled blocks. Also open: the
   Python exporter still refuses a digital loop closed through a D = 0 block,
   which now has an update order.
+  Found 2026-12-25 and still open: (1) on the interpreter a clocked
+  NetworkChannel in a feedback loop with a ZOH delivers one sample late. The
+  channel is not a memory block, so the ZOH breaks the loop with its previous
+  sample, and that is what the channel queues.
+  With 0.1 s delay and period, `y[k+1] = 0.5 (1 - y[k])` comes out as
+  0, 0, .5, .5, .25, .25; the compiled path gives 0, .5, .25, .375. (2) The
+  handlers in `replay_handlers.py` read raw `block.params`, so a FieldProbe
+  whose `position` is a workspace variable fails in the replay, and the run is
+  done again on the interpreter. They should read `runtime_params(block)`.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:

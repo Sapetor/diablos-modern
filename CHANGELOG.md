@@ -11,7 +11,10 @@ All notable changes to DiaBloS will be documented in this file.
 - Diagrams with an inherited-rate discrete block inside a Subsystem now run on the fast solver, as the same diagram does without the Subsystem. A fallback message names a nested block by its path, such as `Subsystem4/discretetranfn2`.
 - Digital feedback loops with no continuous block in them now give the values of their difference equations on the fast solver. The loop used to carry one extra sample of delay. Sampled blocks that feed each other without any delay run on the interpreter, and the fallback message names them.
 - Diagrams that split a sampled vector signal with a Demux no longer fail on the fast solver.
-- A run that fails on the fast solver and then completes on the interpreter is no longer reported as failed.
+- A run that fails on the fast solver and then completes on the interpreter is no longer reported as failed. The status bar and the property panel show why the fast solver failed, and the traces keep their first sample.
+- Digital loops through a NetworkChannel with a positive minimum delay give the values of their difference equations on the fast solver. The loop used to carry one extra sample of delay.
+- A Hysteresis block now switches on the fast solver when its input jumps over a threshold: behind a sampled block, a Step or another Hysteresis block. It used to keep its mode, with no warning. With a fixed-step solver in a sampled diagram, a Scope on the relay now shows the switches between sample instants.
+- A second run of a diagram with a RateLimiter behind a Hysteresis block starts from the same value as the first.
 
 ## [1.2.0] - 2026-12-14
 

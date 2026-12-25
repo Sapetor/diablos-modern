@@ -118,6 +118,12 @@ for 2e-12. Acceptance: `scripts/benchmarks/pathsim/s1_sampled_data.py`.
   blocks now latch y[k] before any update (`discrete.publish_output`). A loop
   of two or more sampled blocks without any delay is refused
   (`system_compiler.sampled_cycle`).
+- ~~**A relay behind a sampled signal.**~~ Closed 2026-12-25: `Hysteresis` is
+  frozen between located crossings, and a jump at a sample instant has none, so
+  the relay never switched. `zero_crossing.settle_latches` now compares the
+  relays with their inputs at every sample instant and after every located
+  event. Tests: `TestRelayBehindASampledSignal` in the same file and
+  `TestRelayInputJumps` in `tests/regression/test_zero_crossing.py`.
 - ~~**Vector outputs before the first sample.**~~ Closed 2026-12-25: an
   unsampled holder published a scalar 0, which broke a Demux behind it.
   `compiled_runner.size_sampled_outputs` records the output shapes first.

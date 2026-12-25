@@ -182,14 +182,18 @@ onto the output grid (`compiled_runner.sample_schedule`) -- so they are
 *breakpoints* of the segmented solve, not located events:
 `zero_crossing.solve_with_events` ends a segment exactly at each instant, runs
 the updates, and restarts at the same `t` with the same `y`. At an instant the
-due strictly proper blocks (D = 0, and `Integrator`) first latch their outputs,
-which depend on their states alone, so a digital loop closed through a discrete
-plant reads `y[k]` and not the `y[k-1]` held before the instant. Then the due
+due strictly proper blocks (D = 0, `Integrator`, and `NetworkChannel` with a
+positive minimum delay) first latch their outputs, which depend on their states
+alone, so a digital loop closed through a discrete plant reads `y[k]` and not the `y[k-1]` held before the instant. Then the due
 blocks update in dataflow order (`system_compiler._sample_update_order`: a
 block after every sampled block that feeds it through direct-feedthrough
 blocks), with the diagram re-evaluated before each one, so a DiscreteTF behind
-a ZOH latches the fresh sample (the interpreter's rule in section 4.2). The
-update calls the block's own `execute()` on a run-local copy of its params, so
+a ZOH latches the fresh sample (the interpreter's rule in section 4.2). Each of
+these evaluations, and one after the last update, also settles the relays
+(`zero_crossing.settle_latches`): a sampled signal can jump over a threshold,
+and a jump has no crossing to locate. A relay is settled from the mode it had
+before the instant, so a mix of fresh and held samples between two updates
+cannot switch it. The update calls the block's own `execute()` on a run-local copy of its params, so
 the samples equal the interpreter's; the holder's params carry the same
 `dtime = Ts` the interpreter stamps (step 5 above), and an
 `output_is_post_update` block (`Integrator`) holds its `output_only` value
@@ -497,18 +501,21 @@ named by its path, e.g. `Subsystem4/discretetranfn2`. Three places surface it:
 * **Property panel** — with nothing selected, the inspector's *Solver* section
   shows an `interpreter_because` row carrying that string
   (`src/diablos/gui/widgets/property_editor.py::_last_run_rows`). The row is absent
-  when the diagram compiles.
+  when the diagram compiles and the compiled run succeeds.
 * **Status bar** — `"Simulation finished [Standard (Interpreter)]"` tells you
-  *that* it fell back; for a compiled run the one-line diagnostics summary is
-  appended instead (`DSim.last_solver_diagnostics_summary`).
+  *that* it fell back. The one-line diagnostics summary is appended after a
+  compiled run, and after an interpreter run that replaced a failed one, where
+  it gives the failure (`DSim.last_solver_diagnostics_summary`).
 * **Log** — a `DEBUG` line per rejected block, and `INFO`
   `"System not fully compilable. Using Interpreter Mode."`.
 
 Failures *inside* the compiled run (as opposed to a refusal to compile) are
 recorded in the diagnostics `failure_stage` field: `"initialize"`,
-`"compilability"`, `"solve"` or `"exception"`. The interpreter then runs the
-diagram, and the run succeeds or fails by its result; the compiled error is
-logged as a warning.
+`"compilability"`, `"solve"` or `"exception"`. The engine is then initialized
+again, because the replay may already have overwritten the Scope histories, and
+the interpreter runs the diagram from t = 0 (`DSim._restart_on_interpreter`).
+The run succeeds or fails by the interpreter's result. The compiled error is
+logged as a warning and returned by `get_compile_fallback_reason()`.
 
 ### 6.4 Run diagnostics
 
@@ -535,8 +542,8 @@ the semantics in brief:
   next to its kernel through the `@events(...)` registry, as `EventSpec`s with a
   `func(t, y, signals) -> float`, a `direction` (+1 rising, −1 falling, 0
   either), an optional `on_event` discrete update (a relay latch flip), an
-  optional `on_start` seeding, and a `monotonic` flag. The table of contributing
-  blocks is in `FAST_SOLVER.md`.
+  optional `on_start` seeding, an optional `on_jump` update, and a `monotonic`
+  flag. The table of contributing blocks is in `FAST_SOLVER.md`.
 * **How.** Every event is registered *terminal*; integration proceeds in
   segments, each ending at the earliest located root. Every event at that
   instant gets its update applied, then integration restarts a nudge
@@ -549,6 +556,11 @@ the semantics in brief:
   start, where scipy counts it as an active event and re-locates the same root.
   The returned `(t, y)` is exactly the array a single `solve_ivp` call would
   have produced.
+* **Jumps.** A `Step` edge, a relay flip or a sample instant can carry another
+  relay's input over its threshold without a crossing. After each located event
+  and each sample instant the relays that did not fire are compared with their
+  present inputs (`settle_latches`, through the `on_jump` hooks), repeatedly
+  when relays feed each other.
 * **Step cap.** `solve_ivp` only compares event signs at accepted step ends, so
   a state-dependent guard can cross and return inside one large step. Whenever
   any registered event is non-monotonic the step is capped at the output `dt`.
@@ -568,7 +580,8 @@ the semantics in brief:
   kernel, so a Scope wired to a relay switches exactly where the solve did.
   Re-deriving the mode from grid samples cannot work: in a thermostat loop
   the error touches a threshold only at the located instant, between samples.
-  After a guard trip the latches free-run in the replay too.
+  After a guard trip, and under a fixed-step solver, the latches free-run in
+  the replay too, restarting from the recorded mode at each sample instant.
 * **Per-block opt-out.** Any contributing block has a `zero_crossing` parameter
   (`"auto"` / `"off"`); `"off"` drops that block's events while the rest of the
   diagram keeps theirs (`SystemCompiler._collect_event_specs`).

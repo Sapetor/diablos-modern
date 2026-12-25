@@ -170,7 +170,30 @@ tests only closed the loop through a continuous plant, which hides them.
 
 **Lesson**: when more diagrams reach the compiled path, compare it with the
 interpreter or a hand recursion on loops made of sampled blocks only, on vector
-signals, and with the blocks grouped in different ways.
+signals, with a relay behind a sampled block, and with the blocks grouped in
+different ways.
+
+### A Located Event Cannot See a Jump (December 2026)
+
+**Problem**: a Hysteresis block behind a ZOH, a Step or another relay kept its
+first mode for the whole compiled run, with no error.
+
+**Root Cause**: the latch is frozen between located roots of `u - threshold`.
+When `u` jumps at a segment boundary, the sign differs on the two sides and no
+root lies inside either segment.
+
+**Lesson**: after anything that makes signals jump, compare every latch with its
+input (`zero_crossing.settle_latches`). While several blocks update at one
+instant, start each comparison from the mode held before the instant.
+
+### A Fallback After a Partial Run Needs a New Initialization (December 2026)
+
+**Problem**: when the compiled run failed in its replay, the interpreter that
+took over lost the t = 0 sample and shifted every trace by one step.
+
+**Lesson**: a failed attempt may have changed Scope histories and block state.
+Initialize again before the second engine runs. Test the fallback with a real
+failure in each stage, not with a stub that fails before touching a block.
 
 ---
 
