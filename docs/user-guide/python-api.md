@@ -192,6 +192,47 @@ data[:, 0]                                         # signals are in the order of
 - On Windows, a file opened with `mmap_mode="r"` cannot be deleted until that
   array is released. `runs` keeps no file open.
 
+### Resuming an interrupted study
+
+With `checkpoint_dir`, `monte_carlo` and `sweep` (1-D and 2-D) save their
+progress, and repeating the same call continues where the last one stopped:
+
+```python
+# study.py: after a crash, Ctrl+C or a reboot, run the same script again
+ens = sim.monte_carlo(2000, seed=1, workers=4,
+                      checkpoint_dir="study1", checkpoint_every=20)
+```
+
+- The result is bit-identical to that of an uninterrupted run. The checkpoint
+  is written every `checkpoint_every` completed runs (default 10), and once
+  more on a cancel or an exception. A killed process loses only the runs after
+  the last checkpoint.
+- `checkpoint.npz` holds statistics and per-run metrics, not traces. Kept traces
+  go to `trace_dir`, which may be the same folder. Without `trace_dir` they are
+  kept in the checkpoint folder until the end and then returned as arrays, so
+  they must fit in memory. With a checkpoint, an exception does not delete them.
+- When the study completes, the checkpoint is deleted. Repeating the call after
+  that starts a new study.
+- The checkpoint is tied to the diagram (block parameters and wiring), workspace
+  variables, source files of user blocks, seed, number of runs, sampled or swept
+  values, `t`, `dt`, solver settings, `keep_traces`, use of `trace_dir`, the
+  DiaBloS, numpy, scipy and Python versions, and the platform. If any of them
+  differs, `diablos.api.CheckpointError` names it and no run starts. Moving or
+  recolouring blocks does not matter, and `workers` and `checkpoint_every` may
+  change between calls.
+- A damaged checkpoint, or a missing or foreign trace file, also raises
+  `CheckpointError` instead of starting again. To start again, delete the files
+  or choose another folder.
+- All sampler values are drawn before the first run. A callable sampler must
+  return the same values for the same `rng`, otherwise the checkpoint is
+  rejected.
+- Blocks that read a network or hardware, and in a sweep blocks with `seed=0`,
+  give other values on each run, so such a study is not reproducible with or
+  without a checkpoint. Changes to modules that a user block imports, or to the
+  DiaBloS source in a development checkout, are not detected.
+- Use one folder per study and one process at a time; the folder is not locked.
+  The Monte Carlo and sweep dialogs do not offer this option.
+
 ## Errors
 
 | Raised | When |
@@ -200,6 +241,7 @@ data[:, 0]                                         # signals are in the order of
 | `diablos.api.SimulationError` | the diagram will not load, or a run fails (the message says why) |
 | `KeyError` | an unknown block, parameter or signal name |
 | `FileExistsError` | `trace_dir` already holds the traces of an experiment |
+| `diablos.api.CheckpointError` | the checkpoint in `checkpoint_dir` is damaged or belongs to a different experiment (a `ValueError`) |
 | `ValueError` | bad arguments, or `linearize` on a diagram that does not compile or has no states in the selected mode |
 
 ## Notes
