@@ -88,6 +88,10 @@ RESET_CASCADE_LIMIT = 20
 #: than this fraction of the span, count as accumulating.
 RESET_ACCUMULATION_FRACTION = 1e-6
 
+#: The same for a trigger that the reset turned around but that did not get
+#: back across zero, as a fraction of the block's longest interval instead.
+RESET_CONTACT_FRACTION = 1e-3
+
 
 class StateResetError(RuntimeError):
     """A state reset could not be applied, so the compiled run has no valid result.
@@ -136,6 +140,8 @@ class EventSpec:
             ``func`` is then a two-level trigger, positive or not positive (an
             exact zero is not positive), ``direction`` selects its edge, and
             errors in ``func`` or ``on_event`` stop the run.
+        feedback: Only read for ``state_reset``. False when the trigger does not
+            depend on the block it resets, so the resets cannot accumulate.
     """
 
     block: str
@@ -146,6 +152,7 @@ class EventSpec:
     on_start: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     monotonic: bool = False
     state_reset: bool = False
+    feedback: bool = True
 
     @property
     def name(self) -> str:
@@ -314,7 +321,9 @@ class _StateResets:
         self._specs = specs
         self._cache = cache
         self._span = span
-        self._times: Dict[int, List[float]] = {i: [] for i in range(len(specs))}
+        # Reset times per (spec, trigger level after the edge).
+        self._times: Dict[Tuple[int, bool], List[float]] = {}
+        self._longest: Dict[Tuple[int, bool], float] = {}
 
     def levels(self, t: float, y) -> List[bool]:
         """Whether each trigger is positive at ``(t, y)``."""
@@ -334,20 +343,30 @@ class _StateResets:
             if was != now and (spec.direction == 0 or (spec.direction > 0) == now)
         ]
 
-    def around(self, model_func, t_event: float, y_event, t_start: float, nudge: float):
-        """Trigger levels just before and just after a root, along the pre-event flow.
+    def around(self, flow, t_event: float, t_start: float, nudge: float):
+        """Trigger levels just before and just after a root, along the pre-event ``flow``.
 
         ``t_start`` is the start of the segment the root ended; the first probe
         does not go behind it.
         """
-        back = min(nudge, max(0.0, t_event - t_start))
-        dy, _signals = model_func.evaluate(t_event, y_event)
-        dy = np.array(dy, dtype=float)
-        ahead = _nudged(t_event, nudge) - t_event
-        return (
-            self.levels(t_event - back, y_event - back * dy),
-            self.levels(t_event + ahead, y_event + ahead * dy),
-        )
+        back = max(t_event - nudge, min(t_start, t_event))
+        ahead = _nudged(t_event, nudge)
+        return self.levels(back, flow(back)), self.levels(ahead, flow(ahead))
+
+    def after_sample(self, fired, before, after, sampled) -> List[EventSpec]:
+        """Resets due when a sample was taken at the same instant as a root.
+
+        ``after`` are the levels past the root with the old samples, ``sampled``
+        with the new ones. An edge that the new samples take back is not an
+        edge; one that they cause is.
+        """
+        taken_back = [
+            spec
+            for spec, was, old, new in zip(self._specs, before, after, sampled)
+            if old != was and new == was
+        ]
+        kept = [s for s in fired if s.state_reset and not any(s is t for t in taken_back)]
+        return kept + [s for s in self.edges(before, sampled) if not any(s is k for k in kept)]
 
     def settle(self, before: List[bool], t: float, y) -> Tuple[np.ndarray, List[EventSpec]]:
         """Apply the resets set off by a jump from the ``before`` levels to ``(t, y)``.
@@ -371,28 +390,140 @@ class _StateResets:
             "state resets of {} set each other off without end at t={:.9g} s".format(names, t),
         )
 
-    def check_accumulation(self, t_event: float, fired, t: float, y) -> None:
+    def _held(self, before, fired, levels) -> List[Tuple[int, bool]]:
+        """``(index, fired level)`` of the fired specs whose trigger stayed on that level."""
+        out = []
+        for i, spec in enumerate(self._specs):
+            if any(spec is other for other in fired):
+                level = spec.direction > 0 if spec.direction else not before[i]
+                if levels[i] == level:
+                    out.append((i, level))
+        return out
+
+    def check_accumulation(self, t_event: float, before, fired, t: float, y) -> None:
         """Raise when the resets of a fired spec accumulate at ``t_event``.
 
         A trigger that is still on its fired side after the reset has either
-        been left there on purpose (an external signal) or was not brought
-        back because the reset is smaller than the rounding error of the state.
-        In the second case the next edge is never seen. Two shrinking intervals
-        far below the span identify it.
+        been left there on purpose or was not brought back because the reset is
+        smaller than the rounding error of the state. In the second case the
+        next edge is never seen. Two shrinking intervals between edges of the
+        same sign, far below the span, identify it. A trigger that does not
+        depend on the reset (``feedback`` False) cannot accumulate, whatever
+        its edges look like.
         """
-        levels = self.levels(t, y)
         for i, spec in enumerate(self._specs):
-            if not any(spec is other for other in fired):
+            if any(spec is other for other in fired):
+                level = spec.direction > 0 if spec.direction else not before[i]
+                times = self._times.setdefault((i, level), [])
+                times.append(t_event)
+                del times[:-3]
+                if len(times) > 1:
+                    longest = self._longest.get((i, level), 0.0)
+                    self._longest[i, level] = max(longest, times[-1] - times[-2])
+        limit = RESET_ACCUMULATION_FRACTION * self._span
+        for i, level in self._held(before, fired, self.levels(t, y)):
+            if self._shrinking(i, level) < limit:
+                raise self.accumulation_error(t_event, [self._specs[i]])
+
+    def check_contact(self, model_func, t_event: float, before, fired, points) -> None:
+        """Raise when a reset turned a trigger around that then stays on its fired side.
+
+        This is the end of an accumulation in which the rebound got smaller than
+        the solver can resolve while the intervals were still long compared with
+        the span. ``points`` are ``(t, y)`` just before the reset, just after it
+        and at the restart. The trigger is either where it was before the reset
+        (only its rate changed), exactly at zero, or the last interval is far
+        shorter than the block's longest one. A trigger that was already on its
+        way off the fired side before the reset means the solver lost the rebound
+        before that.
+        """
+        (t0, y0), after, restart = points
+        for i, level in self._held(before, fired, self.levels(*restart)):
+            interval = self._shrinking(i, level)
+            longest = self._longest.get((i, level), 0.0)
+            if not np.isfinite(interval):
                 continue
-            times = self._times[i]
-            times.append(t_event)
-            del times[:-3]
-            still_fired = spec.direction == 0 or levels[i] == (spec.direction > 0)
-            if len(times) < 3 or not still_fired:
+            depth = self._distance(i, level, *after)
+            if (
+                depth in (0.0, self._distance(i, level, t0, y0))
+                or interval < RESET_CONTACT_FRACTION * longest
+            ) and any(self._leaves(model_func, i, level, t, y) for t, y in points):
+                raise self.accumulation_error(t_event, [self._specs[i]])
+
+    def _leaves(self, model_func, i: int, level: bool, t: float, y) -> bool:
+        """Whether the first visible change of the trigger from ``(t, y)`` is off its fired side."""
+        flow = _linear_flow(model_func, t, y)
+        now = self._distance(i, level, t, y)
+        step = RESTART_NUDGE_FRACTION * self._span
+        while step < self._longest[i, level]:
+            ahead = self._distance(i, level, t + step, flow(t + step))
+            if ahead != now:
+                return ahead < now
+            step *= 2.0
+        return False
+
+    def check_unlocatable(self, t_event: Optional[float], error: ValueError) -> None:
+        """Raise when scipy's root finder failed because a rebound is below rounding error.
+
+        It evaluates the trigger at the segment start through the interpolant,
+        and a rebound that small can have the other sign there.
+        """
+        if "different signs" not in str(error):
+            return
+        for (i, level), times in self._times.items():
+            if times[-1] == t_event and np.isfinite(self._shrinking(i, level)):
+                raise self.accumulation_error(t_event, [self._specs[i]]) from error
+
+    def _shrinking(self, i: int, level: bool) -> float:
+        """The last interval between resets if it is the shorter one of two, else infinity.
+
+        Intervals as short as the restart nudge cannot shrink any further.
+        """
+        times = self._times[i, level]
+        if len(times) < 3 or not self._specs[i].feedback:
+            return np.inf
+        first, second = times[1] - times[0], times[2] - times[1]
+        shortest = 2.0 * RESTART_NUDGE_FRACTION * self._span
+        return second if second < first or second <= shortest else np.inf
+
+    def _distance(self, i: int, level: bool, t: float, y) -> float:
+        """How far the trigger is on its fired side; negative once it has left it."""
+        value = float(self._specs[i].func(t, y, self._cache.signals(t, y)))
+        return value if level else -value
+
+    def lift(self, model_func, others, before, fired, t: float, y, t_max: float, nudge: float):
+        """Restart point inside a rebound that the restart nudge did not reach.
+
+        A slow rebound moves the trigger by less than its rounding error within
+        one nudge, so the trigger is still on its fired side at ``(t, y)``. A
+        solver step longer than the rebound would then never see it leave that
+        side, and the next edge would be lost. When the flow does bring the
+        trigger back, this returns a point near the top of the rebound.
+        The probes stop before ``t_max``, or as soon as the trigger moves away.
+
+        ``others`` are the event functions of the other blocks: a point past one
+        of their roots is not used.
+        """
+        for i, level in self._held(before, fired, self.levels(t, y)):
+            if not self._specs[i].feedback:
                 continue
-            first, second = times[1] - times[0], times[2] - times[1]
-            if second < first and second < RESET_ACCUMULATION_FRACTION * self._span:
-                raise self.accumulation_error(t_event, [spec])
+            best = None
+            distance = self._distance(i, level, t, y)
+            step = 2.0 * nudge
+            while t + step < t_max:
+                y_try = _rk4_step(model_func, t, y, step)
+                now = self._distance(i, level, t + step, y_try)
+                if now > distance:
+                    break
+                distance = now
+                if now <= 0.0 if level else now < 0.0:
+                    best = (t + step, y_try)
+                step *= 2.0
+            if best is None:
+                continue
+            if all((g(t, y) > 0.0) == (g(*best) > 0.0) for g in others):
+                return best
+        return t, y
 
     @staticmethod
     def accumulation_error(t_event: float, fired) -> StateResetAccumulationError:
@@ -499,7 +630,8 @@ def solve_with_events(
     one Euler step past the root) and, once the guard trips, ``_disable_events``
     followed by ``_finish_fixed_step``.  With ``state_reset`` specs present,
     :class:`_StateResets` also looks for reset edges at every segment boundary,
-    and a guard trip raises instead of finishing without events.
+    a sample instant or grid point that shares the root's instant (within the
+    minimum separation) takes the state from before the reset, and a guard trip raises instead of finishing without events.
 
     Args:
         model_func: Compiled RHS with an ``.evaluate(t, y)`` attribute (see
@@ -589,6 +721,7 @@ def solve_with_events(
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
     reset_specs = [spec for spec in specs if spec.state_reset]
     resets = _StateResets(reset_specs, cache, span) if reset_specs else None
+    other_events = [g for g, spec in zip(event_callables, specs) if not spec.state_reset]
 
     def take_sample(t_hit, t, y):
         """Sample-instant updates due at ``t_hit``, applied to the state at ``t``."""
@@ -600,6 +733,26 @@ def solve_with_events(
         if applied:
             _record_event(result, mode_states, t, applied)
         return y
+
+    def climb_out(before, fired) -> bool:
+        """Move the restart point into a rebound too slow for the nudge (``lift``)."""
+        # A transport delay's history may have no gap wider than its tolerance.
+        reach = RESET_ACCUMULATION_FRACTION * span if on_segment_end is None else min_separation
+        t_max = min(tf, loop.t_start + reach)
+        if bp_i < bps.size:
+            t_max = min(t_max, float(bps[bp_i]))
+        t, y = loop.t_start, loop.y_start
+        t_up, y_up = resets.lift(model_func, other_events, before, fired, t, y, t_max, nudge)
+        if t_up > t:
+            while loop.idx < n_points and t_eval[loop.idx] < t_up:
+                step = max(0.0, t_eval[loop.idx] - t)
+                result.y[:, loop.idx] = _rk4_step(model_func, t, y, step)
+                loop.idx += 1
+            y_up, applied = resets.settle(resets.levels(t, y), t_up, y_up)
+            result.event_log[-1][1].extend(spec.name for spec in applied)
+            loop.t_start, loop.y_start = t_up, y_up
+        cache.invalidate()
+        return t_up > t
 
     loop = _SegmentLoop(idx=0, t_start=t0, y_start=y0.copy())
     bp_i = 0
@@ -618,21 +771,26 @@ def solve_with_events(
         seg_end = min(tf, float(bps[bp_i])) if bp_i < bps.size else tf
         at_breakpoint = bp_i < bps.size and seg_end == bps[bp_i]
 
-        sol = _run_segment(
-            solve_ivp,
-            model_func,
-            seg_end,
-            t_eval,
-            loop,
-            result,
-            method,
-            rtol,
-            atol,
-            step_cap,
-            event_callables,
-            at_breakpoint,
-            dense_output=on_segment_end is not None,
-        )
+        try:
+            sol = _run_segment(
+                solve_ivp,
+                model_func,
+                seg_end,
+                t_eval,
+                loop,
+                result,
+                method,
+                rtol,
+                atol,
+                step_cap,
+                event_callables,
+                at_breakpoint,
+                dense_output=on_segment_end is not None,
+            )
+        except ValueError as e:
+            if resets:
+                resets.check_unlocatable(loop.last_event_t, e)
+            raise
         if not sol.success:
             result.success = False
             break
@@ -658,13 +816,35 @@ def solve_with_events(
             result.status = 0
             break
 
+        t_restart = t_event
         if resets:
-            before, after = resets.around(model_func, t_event, y_event, loop.t_start, nudge)
+            flow = _linear_flow(model_func, t_event, y_event)
+            before, after = resets.around(flow, t_event, loop.t_start, nudge)
             fired += [s for s in resets.edges(before, after) if not any(s is f for f in fired)]
-        _apply_discrete_updates(fired, t_event, y_event, cache)
+            # The root is located to rounding, on either side of a sample
+            # instant or grid point it coincides with. Both take the value
+            # before the reset, whichever side it is.
+            same_instant = max(t_event + min_separation, _nudged(t_event, nudge))
+            if bp_i < bps.size and bps[bp_i] <= same_instant:
+                latches = [s for s in fired if not s.state_reset]
+                _apply_discrete_updates(latches, t_event, y_event, cache)
+                while bp_i < bps.size and bps[bp_i] <= same_instant:
+                    t_hit = float(bps[bp_i])
+                    _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, flow(t_hit))
+                    t_restart = max(t_restart, t_hit)
+                    bp_i += 1
+                t_after = max(t_restart, _nudged(t_event, nudge))
+                sampled = resets.levels(t_after, flow(t_after))
+                due = resets.after_sample(fired, before, after, sampled)
+                _apply_discrete_updates(due, t_event, y_event, cache)
+                fired, after = latches + due, sampled
+            else:
+                _apply_discrete_updates(fired, t_event, y_event, cache)
+        else:
+            _apply_discrete_updates(fired, t_event, y_event, cache)
         _record_event(result, mode_states, t_event, fired)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
-        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge)
+        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge, t_restart)
         cache.invalidate()
 
         if resets:
@@ -674,7 +854,21 @@ def solve_with_events(
             fired += late
             if result.guard_tripped:
                 raise resets.guard_error(result, t_event, fired)
-            resets.check_accumulation(t_event, fired, loop.t_start, loop.y_start)
+            was_reset = any(s.state_reset for s in fired)
+            fill_to = same_instant if was_reset else t_restart
+            while loop.idx < n_points and t_eval[loop.idx] <= fill_to:
+                result.y[:, loop.idx] = flow(t_eval[loop.idx])
+                loop.idx += 1
+            if was_reset:
+                resets.check_accumulation(t_event, before, fired, loop.t_start, loop.y_start)
+                if not climb_out(before, fired):
+                    points = [
+                        (t_event, flow(t_event)),
+                        (t_event, y_event),
+                        (loop.t_start, loop.y_start),
+                    ]
+                    resets.check_contact(model_func, t_event, before, fired, points)
+                    cache.invalidate()
 
         if result.guard_tripped and loop.events_active:
             _disable_events(result, loop, mode_states)
@@ -887,9 +1081,34 @@ def _nudged(t: float, nudge: float) -> float:
     return ahead if ahead > t else float(np.nextafter(t, np.inf))
 
 
-def _restart_point(model_func, t_event: float, y_event, nudge: float):
-    """``(t_start, y_start)`` for the segment after a root: a nudge past it in both coordinates."""
-    t_start = _nudged(t_event, nudge)
+def _linear_flow(model_func, t_event: float, y_event) -> Callable[[float], np.ndarray]:
+    """``t -> state`` near ``t_event``, on the trajectory before the discrete updates."""
+    y0 = np.array(y_event, dtype=float)
+    dy, _signals = model_func.evaluate(t_event, y0)
+    dy = np.array(dy, dtype=float)
+    return lambda t: y0 + (t - t_event) * dy
+
+
+def _rk4_step(model_func, t: float, y, step: float) -> np.ndarray:
+    """One classical Runge-Kutta step."""
+
+    def slope(t, y):
+        return np.array(model_func.evaluate(t, y)[0], dtype=float)
+
+    y = np.asarray(y, dtype=float)
+    k1 = slope(t, y)
+    k2 = slope(t + step / 2, y + step / 2 * k1)
+    k3 = slope(t + step / 2, y + step / 2 * k2)
+    k4 = slope(t + step, y + step * k3)
+    return y + step / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+
+
+def _restart_point(model_func, t_event: float, y_event, nudge: float, not_before=-np.inf):
+    """``(t_start, y_start)`` for the segment after a root: a nudge past it in both coordinates.
+
+    ``not_before`` moves it further, to a sample instant that shares the root's.
+    """
+    t_start = max(_nudged(t_event, nudge), not_before)
     y_start = _state_at_restart(model_func, t_event, y_event, t_start - t_event)
     return t_start, y_start
 

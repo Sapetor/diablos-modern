@@ -153,7 +153,8 @@ palette sideways shift, test isolation from the real QSettings store,
   `src/diablos/core/engine/zero_crossing.py`); the interpreter resets at the
   next step. Accumulating impacts stop the run with an error that names the
   block and the time. Linearization, trim, symbolic extraction and the Python
-  export refuse. Example: `examples/bouncing_ball.diablos`. Test:
+  export refuse. A sample or output point at the reset instant takes the value
+  before it. Example: `examples/bouncing_ball.diablos`. Test:
   `tests/regression/test_integrator_reset.py`.
 - [ ] **Compiled `Step` ignores its `type`.** `build_step`
   (`src/diablos/core/engine/compiler_kernels/sources.py`) runs `down`, `pulse`

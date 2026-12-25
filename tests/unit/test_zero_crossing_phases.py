@@ -30,6 +30,7 @@ from diablos.core.engine.zero_crossing import (
     _seed_modes,
     _SegmentLoop,
     _SignalCache,
+    _StateResets,
     _step_cap,
     _truncate_to_produced,
     _update_chatter_guard,
@@ -533,3 +534,93 @@ class TestStateResetSpecs:
         assert e.value.block == "Blk"
         time = float(str(e.value).split("t=")[1].split()[0])
         assert np.isclose(time, 3 * np.sqrt(2 / 9.81), atol=1e-5)
+
+    @staticmethod
+    def _sampled_ramp(specs_for, tf):
+        """x' = 1 with x sampled into ``held`` at t = 1, where ``x - 1`` crosses zero.
+
+        The root is reported a little before the instant, as rounding may do.
+        """
+        held = {"value": 0.0}
+        seen = []
+
+        def sample(t, y):
+            if t > 0.5:
+                seen.append(float(y[0]))
+                held["value"] = float(y[0])
+
+        res = solve_with_events(
+            _Model(lambda t, y: np.array([1.0])),
+            (0.0, tf),
+            np.array([0.0]),
+            np.linspace(0.0, tf, 15),
+            specs_for(held),
+            "RK45",
+            1e-9,
+            1e-12,
+            breakpoints=[1.0],
+            on_breakpoint=sample,
+        )
+        return res, seen
+
+    def test_an_edge_that_the_sample_takes_back_does_not_reset(self):
+        def specs(held):
+            return [
+                _spec(
+                    func=lambda t, y, s: float(y[0]) - 1.0 + 1e-13 - 0.5 * held["value"],
+                    direction=1,
+                    on_event=lambda t, y, s: y.fill(0.0),
+                    state_reset=True,
+                )
+            ]
+
+        res, seen = self._sampled_ramp(specs, 1.4)
+        assert np.allclose(seen, [1.0])
+        assert np.allclose(res.y[0], res.t)
+
+    def test_an_edge_that_the_sample_causes_resets_with_the_others(self):
+        order = []
+
+        def specs(held):
+            return [
+                _spec(
+                    "edge",
+                    func=lambda t, y, s: float(y[0]) - 1.0 + 1e-13,
+                    direction=1,
+                    on_event=lambda t, y, s: (order.append("edge"), y.fill(0.0)),
+                    state_reset=True,
+                ),
+                _spec(
+                    "held",
+                    func=lambda t, y, s: held["value"] - 0.5,
+                    direction=1,
+                    on_event=lambda t, y, s: order.append("held"),
+                    state_reset=True,
+                ),
+            ]
+
+        res, seen = self._sampled_ramp(specs, 1.4)
+        assert np.allclose(seen, [1.0])
+        assert order == ["edge", "held"]
+        assert res.n_events == 1
+        assert np.allclose(res.y[0], np.where(res.t <= 1.0 + 1e-9, res.t, res.t - 1.0))
+
+    @pytest.mark.parametrize("direction", [-1, 0])
+    def test_shrinking_intervals_accumulate_only_with_feedback(self, direction):
+        """Falling edges at 1, 1.5 and 1.5 + 1e-7; the trigger stays low after each."""
+        cache = _SignalCache(_Model(lambda t, y: np.zeros(1)).evaluate)
+
+        def check(feedback):
+            spec = _spec(
+                func=lambda t, y, s: -1.0,
+                direction=direction,
+                state_reset=True,
+                feedback=feedback,
+            )
+            resets = _StateResets([spec], cache, 2.0)
+            for t in (1.0, 1.5, 1.5 + 1e-7):
+                resets.check_accumulation(t, [True], [spec], t, np.zeros(1))
+
+        check(False)
+        with pytest.raises(StateResetAccumulationError, match="Blk accumulate near t=1.5 s"):
+            check(True)

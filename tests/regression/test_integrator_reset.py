@@ -392,6 +392,87 @@ def test_sampled_trigger_resets_at_the_sample_instant():
     np.testing.assert_allclose(_trace(r, "x")[off], want[off], atol=1e-8)
 
 
+def _hold(b, src, name, ts):
+    b.add_block("ZeroOrderHold", 0, 0, name=name, params={"sampling_time": ts})
+    b.connect(src, 0, name, 0)
+
+
+@pytest.mark.parametrize("delay", [0.1, 0.3, 0.5, 0.6, 0.7, 0.8, 1.0, 1.5])
+@pytest.mark.parametrize("solver", ["compiled", "interpreter"])
+def test_a_sample_at_the_reset_instant_takes_the_value_before_it(delay, solver):
+    """The located edge may be a rounding error before or after the sample instant."""
+    b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    b.add_block("Step", 0, 0, name="trig", params={"value": 1.0, "delay": delay})
+    _integrator(b, "x", "u", "trig", reset="rising", init_conds=0.0)
+    _hold(b, "x", "held", 0.1)
+    _scope(b, "x", "held")
+    r = from_builder(b).run(solver=solver)
+    assert r.engine == solver
+    # On the interpreter the state after the edge lags by up to two steps.
+    tol = 0.021 if solver == "interpreter" else 1e-8
+    assert _trace(r, "x")[int(round(delay / 0.01))] == pytest.approx(delay, abs=1e-8)
+    want = _ramp_exact(0.1 * np.arange(20), [delay])
+    np.testing.assert_allclose(_trace(r, "held")[5::10], want, rtol=0, atol=tol)
+
+
+@pytest.mark.parametrize("period, ts", [(0.7, 0.1), (0.3, 0.1), (0.3, 0.05)])
+def test_samples_of_a_free_running_sawtooth_at_its_resets(period, ts):
+    b = DiagramBuilder(sim_time=6.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    _constant(b, "top", period)
+    b.add_block("Sum", 0, 0, name="trig", params={"sign": "+-"}, in_ports=2)
+    b.connect("x", 0, "trig", 0)
+    b.connect("top", 0, "trig", 1)
+    _integrator(b, "x", "u", "trig", reset="rising", init_conds=0.0)
+    _hold(b, "x", "held", ts)
+    _scope(b, "x", "held")
+    r = from_builder(b).run()
+    assert r.engine == "compiled"
+    n = np.arange(1, int(6.0 / period))
+    at = np.round(n * period / 0.01).astype(int)
+    np.testing.assert_allclose(_trace(r, "held")[at], period, rtol=0, atol=1e-8)
+    np.testing.assert_allclose(_trace(r, "x")[at], period, rtol=0, atol=1e-8)
+
+
+@pytest.mark.parametrize("dt", [0.01, 0.001])
+def test_integrate_and_dump(dt):
+    b = DiagramBuilder(sim_time=4.5, sim_dt=dt)
+    _sine(b, "u", 2.0)
+    b.add_block(
+        "WaveGenerator",
+        0,
+        0,
+        name="clock",
+        params={"waveform": "Square", "amplitude": 1.0, "frequency": 1.0},
+        in_ports=0,
+    )
+    _integrator(b, "x", "u", "clock", reset="rising", init_conds=0.0)
+    _hold(b, "x", "held", 1.0)
+    _scope(b, "held")
+    r = from_builder(b).run()
+    assert r.engine == "compiled"
+    edges = np.arange(5.0)
+    want = 0.5 * (np.cos(2 * edges[:-1]) - np.cos(2 * edges[1:]))
+    held = _trace(r, "held")[np.round((edges[1:] + 0.25) / dt).astype(int)]
+    np.testing.assert_allclose(held, want, rtol=0, atol=1e-8)
+
+
+def test_a_sample_at_the_reset_instant_can_give_the_reset_value():
+    """x0 = held/2 reads the sample taken at the reset: x falls to half its value."""
+    b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    b.add_block("Step", 0, 0, name="trig", params={"value": 1.0, "delay": 0.7})
+    _hold(b, "x", "held", 0.1)
+    b.add_block("Gain", 0, 0, name="half", params={"gain": 0.5})
+    b.connect("held", 0, "half", 0)
+    _integrator(b, "x", "u", "trig", "half", reset="rising", init_conds=0.0)
+    _scope(b, "x")
+    r = from_builder(b).run()
+    want = _ramp_exact(r.time, [0.7], x0=0.35)
+    np.testing.assert_allclose(_trace(r, "x"), want, rtol=0, atol=1e-8)
+
+
 def test_a_reset_that_moves_another_trigger_sets_it_off():
     """a is a sawtooth; a - 0.5 falls through zero only when a itself jumps."""
     b = DiagramBuilder(sim_time=4.0, sim_dt=0.01)
@@ -451,6 +532,52 @@ def test_external_trigger_is_not_mistaken_for_accumulation():
     phase = (t - 0.01) % period
     off = (t > 0.011) & (phase > 1e-6) & (phase < period - 1e-6)
     np.testing.assert_allclose(_trace(r, "x")[off], phase[off], atol=1e-8)
+
+
+@pytest.mark.parametrize("reset, edges", [("either", 3), ("rising", 2)])
+def test_a_narrow_external_pulse_is_not_accumulation(reset, edges):
+    """High from 5 s to 500 s and again from 500.0005 s, in a run of 1000 s."""
+    b = DiagramBuilder(sim_time=1000.0, sim_dt=1.0)
+    _constant(b, "u", 1.0)
+    b.add_block("Sum", 0, 0, name="trig", params={"sign": "+-+"}, in_ports=3)
+    for i, delay in enumerate((5.0, 500.0, 500.0005)):
+        b.add_block("Step", 0, 0, name=f"s{i}", params={"value": 1.0, "delay": delay})
+        b.connect(f"s{i}", 0, "trig", i)
+    _integrator(b, "x", "u", "trig", reset=reset, init_conds=0.0)
+    _scope(b, "x")
+    r = from_builder(b).run()
+    assert r.engine == "compiled"
+    assert len(_events(r, "x")) == edges
+    assert _trace(r, "x")[-1] == pytest.approx(1000.0 - 500.0005, abs=1e-6)
+
+
+def test_external_pulses_that_get_closer_are_not_accumulation():
+    """Rising edges at 5, 500 and 500.0004 s: two shrinking intervals, no feedback."""
+    b = DiagramBuilder(sim_time=1000.0, sim_dt=1.0)
+    _constant(b, "u", 1.0)
+    b.add_block("Sum", 0, 0, name="trig", params={"sign": "+-+-+"}, in_ports=5)
+    for i, delay in enumerate((5.0, 400.0, 500.0, 500.0002, 500.0004)):
+        b.add_block("Step", 0, 0, name=f"s{i}", params={"value": 1.0, "delay": delay})
+        b.connect(f"s{i}", 0, "trig", i)
+    _integrator(b, "x", "u", "trig", reset="rising", init_conds=0.0)
+    _scope(b, "x")
+    r = from_builder(b).run()
+    assert _trace(r, "x")[-1] == pytest.approx(1000.0 - 500.0004, abs=1e-6)
+
+
+@pytest.mark.parametrize("method, h, e", [("BDF", 1e-3, 0.05), ("LSODA", 1.0, 0.01)])
+@pytest.mark.parametrize("factor", [1.1, 2.0, 3.0])
+@pytest.mark.parametrize("steps", [200, 500])
+def test_a_rebound_below_the_tolerance_is_still_accumulation(method, h, e, factor, steps):
+    """The last rebound is smaller than atol, long before the intervals reach 1e-6 of the run."""
+    t_zeno = np.sqrt(2 * h / G) * (1 + e) / (1 - e)
+    d = from_builder(_ball(e, reset_position=False))
+    d.set_param("x", "init_conds", h)
+    t = factor * t_zeno
+    with pytest.raises(SimulationError, match="state resets of v accumulate near t=") as info:
+        d.run(t=t, dt=t / steps, method=method)
+    reported = float(str(info.value).split("t=")[1].split()[0])
+    assert reported == pytest.approx(t_zeno, rel=1e-2)
 
 
 def test_event_cap_with_resets_is_an_error_not_a_run_without_resets():
@@ -671,6 +798,106 @@ def test_editing_the_reset_of_a_block_from_an_old_file_adds_the_ports():
     assert block.in_ports == 3
     block.update_params({"reset": "none"})
     assert block.in_ports == 1
+
+
+def _old_file(tmp_path, builder):
+    """Load ``builder``'s diagram from a file without the reset settings."""
+    path = tmp_path / "old.diablos"
+    from_builder(builder).save(str(path))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for block in data["blocks_data"]:
+        for key in ("reset", "reset_to"):
+            block["params"].pop(key, None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return load(str(path))
+
+
+def test_a_reset_added_to_a_block_from_an_old_file_is_saved(tmp_path):
+    b = DiagramBuilder(sim_time=2.5, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    _sine(b, "trig", np.pi)
+    _constant(b, "x0", -2.0)
+    b.add_block("Integrator", 0, 0, name="x", params={"init_conds": 0.0})
+    b.connect("u", 0, "x", 0)
+    _scope(b, "x")
+    d = _old_file(tmp_path, b)
+    block = next(blk for blk in d.dsim.blocks_list if blk.name == "x")
+    assert "reset" not in block.params
+    block.update_params({"reset": "falling"})
+    block.update_params({"reset_to": "input"})
+    for port, src in enumerate(("trig", "x0"), start=1):
+        source = next(blk for blk in d.dsim.blocks_list if blk.name == src)
+        d.dsim.model.add_line((src, 0, source.out_coords[0]), ("x", port, block.in_coords[port]))
+    first = d.run()
+    again_path = tmp_path / "again.diablos"
+    d.save(str(again_path))
+    again = load(str(again_path))
+    assert again.params("x")["reset"] == "falling" and again.params("x")["reset_to"] == "input"
+    np.testing.assert_array_equal(_trace(again.run(), "x"), _trace(first, "x"))
+    assert _trace(first, "x")[-1] == pytest.approx(-0.5, abs=1e-8)
+    clone = d.dsim.clone_for_analysis()
+    assert next(blk for blk in clone.blocks_list if blk.name == "x").in_ports == 3
+
+
+@pytest.mark.parametrize("change", [("reset", "none"), ("reset_to", "init_conds")])
+def test_a_file_with_wires_on_removed_ports_opens(tmp_path, change, caplog):
+    d = from_builder(_ramp("falling", x0=-1.0))
+    d.set_param("x", *change)
+    path = tmp_path / "stale.diablos"
+    d.save(str(path))
+    with caplog.at_level("WARNING"):
+        again = load(str(path))
+    assert "Dropping the wire x0:0 -> x:2" in caplog.text
+    block = next(blk for blk in again.dsim.blocks_list if blk.name == "x")
+    ports = {ln.dstport for ln in again.dsim.line_list if ln.dstblock == "x"}
+    assert ports == set(range(block.in_ports))
+
+
+def test_a_subclass_keeps_the_ports_it_declares():
+    from diablos.blocks.integrator import IntegratorBlock
+
+    class Own(IntegratorBlock):
+        @property
+        def inputs(self):
+            return super().inputs + [{"name": "rst", "type": "any"}]
+
+    assert [p["name"] for p in Own().get_inputs({"reset": "none"})] == ["in", "rst"]
+    names = [p["name"] for p in IntegratorBlock().get_inputs({"reset": "rising"})]
+    assert names == ["in", "reset"]
+
+
+@pytest.mark.parametrize("solver", ["compiled", "interpreter"])
+def test_a_variable_named_like_an_option_does_not_change_the_setting(solver):
+    d = from_builder(_ramp("falling", init_conds="falling"))
+    for name in ("none", "input", "init_conds", "falling"):
+        d.set_variable(name, 2.0)
+    r = d.run(t=1.5, solver=solver)
+    assert r.engine == solver
+    assert _trace(r, "x")[0] == 2.0  # init_conds is an expression and does use the variable
+    assert _trace(r, "x")[-1] == pytest.approx(2.5, abs=0.011)
+
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    _integrator(b, "x", "u", init_conds=0.0)
+    _scope(b, "x")
+    d = from_builder(b)
+    d.set_variable("none", 2.0)
+    assert _trace(d.run(solver=solver), "x")[-1] == pytest.approx(1.0, abs=1e-9)
+
+
+def test_a_mask_parameter_named_like_an_option_does_not_change_the_setting():
+    from diablos.core.masks import resolve_params_in_scope
+    from diablos.core.workspace import option_keys
+
+    dsim = from_builder(_ramp("falling", x0=1.0)).dsim
+    block = next(blk for blk in dsim.blocks_list if blk.name == "x")
+    scope = {"input": 3.0, "falling": 4.0, "k": 5.0}
+    block.params["init_conds"] = "k"
+    keep = option_keys(block, scope)
+    assert set(keep) == {"reset", "reset_to"}
+    resolved = resolve_params_in_scope(block.params, scope, keep=keep)
+    assert (resolved["reset"], resolved["reset_to"]) == ("falling", "input")
+    assert resolved["init_conds"] == 5.0
 
 
 # --------------------------------------------------------------- refusals

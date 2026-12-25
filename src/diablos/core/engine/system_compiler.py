@@ -311,6 +311,21 @@ def _is_d0_state_block(block, fn: str, block_matrices) -> bool:
     return True  # Integrator, RateLimiter, PDE blocks: D=0
 
 
+def _reset_has_feedback(b_name, input_map) -> bool:
+    """Whether the reset trigger (port 1) of ``b_name`` depends on ``b_name`` itself."""
+    trigger = input_map.get(b_name, {}).get(1)
+    pending = [trigger[0]] if trigger else []
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name == b_name:
+            return True
+        if name not in seen:
+            seen.add(name)
+            pending.extend(src for src, _port in input_map.get(name, {}).values())
+    return False
+
+
 def _dataflow_order(middle, input_map):
     """Order the middle group so every block runs after the middle-group blocks
     feeding it.
@@ -949,7 +964,11 @@ class SystemCompiler:
                 logger.debug("Zero-crossing disabled on block %s by its own param", ctx.b_name)
                 continue
             try:
-                specs.extend(build_events(ctx))
+                built = list(build_events(ctx))
+                for spec in built:
+                    if spec.state_reset:
+                        spec.feedback = _reset_has_feedback(ctx.b_name, input_map)
+                specs.extend(built)
             except Exception as e:  # noqa: BLE001 - a bad event must not break compilation
                 if ctx.fn == "Integrator" and not is_user_dblock(block):
                     # Its only event is the state reset: without it the run

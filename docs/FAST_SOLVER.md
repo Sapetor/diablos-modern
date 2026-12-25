@@ -214,9 +214,14 @@ two of them.
   the trigger before and after each of these instants and applies the reset
   there. scipy reports one root per segment, so a second trigger with the same
   root is found by the same comparison.
-* **Output.** A grid point that coincides with a reset shows the value before it.
+* **Output and samples.** A grid point or a sample instant that coincides with a
+  reset takes the value before it, as on the interpreter: a `ZeroOrderHold` at
+  the end of an integrate-and-dump period holds the full integral. Two instants
+  coincide when they are less than 1e-9 of the run length apart. The sampled
+  blocks update first, so a reset at the same instant uses their new outputs.
 * **Accumulation.** The impacts of a bouncing ball get closer together and
-  accumulate at a finite time. The solver cannot integrate past that time. The
+  accumulate at a finite time. The solver cannot integrate past that time. This
+  is only checked for a trigger that depends on the Integrator it resets. The
   run stops with `state resets of <block> accumulate near t=...`, no trace is
   kept, and the interpreter does not run instead. End the simulation before that
   time, or change the model. Resets that set each other off more than 20 times
