@@ -27,6 +27,11 @@ Both accumulators take an optional ``store``
 its file instead of memory, and the percentiles are computed from the file a
 block of columns at a time, with bit-identical results.
 
+``state()`` and ``restore()`` move an accumulator to a checkpoint and back
+(:mod:`diablos.core.analysis.checkpoint`): JSON data plus raw float64 arrays, so
+folding continues bit for bit. Traces held in memory are not part of the state;
+an accumulator that keeps traces needs a ``store`` to be checkpointed.
+
 Common-length caveat: like the old batch code, results are truncated to the
 shortest run (and the signals present in every successful run). Per-run
 metrics are computed at each run's own length; if a later run turns out to be
@@ -114,7 +119,8 @@ class _SignalStats:
     offset relative to its spread (catastrophic cancellation otherwise).
     """
 
-    __slots__ = ("shift", "mean", "m2", "lo", "hi", "metrics", "traces")
+    MOMENTS = ("shift", "mean", "m2", "lo", "hi")
+    __slots__ = MOMENTS + ("metrics", "traces")
 
     def __init__(self):
         self.shift = None
@@ -220,6 +226,45 @@ class EnsembleAccumulator:
                 st.traces.append(rec["signals"][nm])
         if keep and self.store is not None:
             self.store.put(len(self.kept_indices) - 1, rec["signals"], self.names, L)
+
+    def state(self):
+        """``(json_data, arrays)`` that :meth:`restore` continues from."""
+        names = None if self.names is None else sorted(self.names)
+        meta = {
+            "n_runs": self.n_runs,
+            "n_ok": self.n_ok,
+            "names": names,
+            "L": self.L,
+            "kept_indices": list(self.kept_indices),
+            "metric_lengths": list(self._metric_lengths),
+        }
+        arrays = {} if self.timeline is None else {"timeline": self.timeline}
+        for s, nm in enumerate(names or ()):
+            st = self.stats[nm]
+            rows = [[m[k] for k in OUTCOME_METRICS] for m in st.metrics]
+            arrays[f"s{s}_metrics"] = np.array(rows, dtype=float).reshape(-1, len(OUTCOME_METRICS))
+            if st.mean is not None:
+                for part in _SignalStats.MOMENTS:
+                    arrays[f"s{s}_{part}"] = getattr(st, part)
+        return meta, arrays
+
+    def restore(self, meta, arrays):
+        """Continue from :meth:`state` (on a new accumulator with the same arguments)."""
+        names = meta["names"]
+        self.n_runs = meta["n_runs"]
+        self.n_ok = meta["n_ok"]
+        self.names = None if names is None else set(names)
+        self.L = meta["L"]
+        self.kept_indices = list(meta["kept_indices"])
+        self._metric_lengths = list(meta["metric_lengths"])
+        self.timeline = None if names is None else arrays["timeline"]
+        for s, nm in enumerate(names or ()):
+            st = self.stats[nm] = _SignalStats()
+            rows = arrays[f"s{s}_metrics"].tolist()
+            st.metrics = [dict(zip(OUTCOME_METRICS, row)) for row in rows]
+            if f"s{s}_mean" in arrays:
+                for part in _SignalStats.MOMENTS:
+                    setattr(st, part, arrays[f"s{s}_{part}"])
 
     def result(self):
         """The ensemble-result dict (see ``MonteCarloRunner._aggregate``)."""
@@ -337,6 +382,33 @@ class SweepAccumulator:
                 self.traces[nm][k] = rec["signals"][nm]
         if self.store is not None and self.L:
             self.store.put(k, rec["signals"], self.names, self.L)
+
+    def state(self):
+        """``(json_data, arrays)`` that :meth:`restore` continues from."""
+        names = None if self.names is None else sorted(self.names)
+        meta = {
+            "n_ok": self.n_ok,
+            "names": names,
+            "L": self.L,
+            "metric_lengths": list(self._metric_lengths),
+        }
+        arrays = {} if self.timeline is None else {"timeline": self.timeline}
+        for s, nm in enumerate(names or ()):
+            arrays[f"s{s}_metrics"] = np.stack([self.metrics[nm][m] for m in OUTCOME_METRICS])
+        return meta, arrays
+
+    def restore(self, meta, arrays):
+        """Continue from :meth:`state` (on a new accumulator with the same arguments)."""
+        names = meta["names"]
+        self.n_ok = meta["n_ok"]
+        self.names = None if names is None else set(names)
+        self.L = meta["L"]
+        self._metric_lengths = list(meta["metric_lengths"])
+        self.timeline = None if names is None else arrays["timeline"]
+        for s, nm in enumerate(names or ()):
+            rows = arrays[f"s{s}_metrics"]
+            self.metrics[nm] = {m: row.copy() for m, row in zip(OUTCOME_METRICS, rows)}
+            self.traces[nm] = {}
 
     def fill(self, result):
         """Write ``timeline`` and ``signals`` into the sweep ``result`` dict."""

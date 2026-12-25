@@ -30,6 +30,7 @@ import uuid
 
 import numpy as np
 
+from diablos.core.analysis.checkpoint import CheckpointError
 from diablos.core.analysis.resim import OUTCOME_METRICS
 from diablos.core.atomic_io import atomic_write_json
 
@@ -190,9 +191,13 @@ class TraceStore:
 
     Raises ``FileExistsError`` rather than touching traces that are already in
     the directory, finished or not.
+
+    To continue the unfinished file of a checkpoint, pass the :meth:`state`
+    saved with it. Rows written after that are dropped. A file that is missing,
+    too short or not the one with that ``token`` raises ``CheckpointError``.
     """
 
-    def __init__(self, directory, token=None):
+    def __init__(self, directory, token=None, rows=None, names=None, width=0):
         # Absolute, so a later chdir cannot redirect the output.
         self.directory = os.path.abspath(directory)
         self.path = os.path.join(self.directory, "traces.npy")
@@ -208,7 +213,76 @@ class TraceStore:
         # Where view() reads: (path, signal names, samples per row).
         self._layout = None
         os.makedirs(self.directory, exist_ok=True)
-        self._refuse_existing()
+        if rows is None:
+            self._refuse_existing()
+        else:
+            self._reopen(rows, names, width)
+
+    def state(self):
+        """What continues this file later: ``TraceStore(directory, **state)``."""
+        return {
+            "token": self.token,
+            "rows": self.rows,
+            "names": self.names,
+            "width": self._width,
+        }
+
+    def sync(self):
+        """Force the rows written so far to disk."""
+        if self._fh is not None:
+            os.fsync(self._fh.fileno())
+
+    def _mark(self):
+        return (PARTIAL_MARK + self.token.encode("ascii")).ljust(HEADER_BYTES, b"\0")
+
+    def _reopen(self, rows, names, width):
+        if os.path.lexists(self.path):
+            raise CheckpointError(
+                f"The traces in {self.path} are already complete, but the process stopped "
+                "before it returned the result. To run the experiment again, use other "
+                "folders or delete the traces and the checkpoint."
+            )
+        try:
+            fh = open(self.part_path, "r+b", buffering=0)
+        except FileNotFoundError:
+            if rows:
+                raise CheckpointError(
+                    f"The checkpoint needs the traces in {self.part_path}, "
+                    "but that file does not exist"
+                ) from None
+            return
+        try:
+            # The first rows may have been cut short by a crash; only a file
+            # with counted rows must be complete up to them.
+            if not self._mark().startswith(fh.read(HEADER_BYTES)):
+                raise CheckpointError(f"{self.part_path} does not belong to the checkpoint")
+            end = HEADER_BYTES + rows * len(names or ()) * width * _ITEM
+            if rows and os.fstat(fh.fileno()).st_size < end:
+                raise CheckpointError(
+                    f"{self.part_path} is shorter than the {rows} rows the checkpoint counts"
+                )
+            if rows:
+                fh.truncate(end)
+                fh.seek(end)
+        except BaseException:
+            fh.close()
+            raise
+        # Left by a process that stopped while it finished this file.
+        self._remove(self._copy_path)
+        self._remove(self.meta_path)
+        if not rows:
+            fh.close()
+            os.remove(self.part_path)
+            return
+        self._fh = fh
+        self._created.append(self.part_path)
+        self.rows = rows
+        self._set_layout(names, width)
+
+    def _set_layout(self, names, width):
+        self.names = sorted(names)
+        self._width = width
+        self._layout = (self.part_path, self.names, width)
 
     def _refuse_existing(self):
         for path in (self.path, self.part_path, self._copy_path, self.meta_path):
@@ -216,18 +290,15 @@ class TraceStore:
                 state = "unfinished traces" if path.endswith(".part") else "traces"
                 raise FileExistsError(
                     f"{path} already holds {state} of another experiment. "
-                    "Choose another trace_dir or delete the file."
+                    "Choose another folder or delete the file."
                 )
 
     def _open(self, names, width):
         self._refuse_existing()  # another experiment may have finished since
         self._fh = open(self.part_path, "x+b", buffering=0)
         self._created.append(self.part_path)
-        self.names = sorted(names)
-        self._width = width
-        self._layout = (self.part_path, self.names, width)
-        mark = PARTIAL_MARK + self.token.encode("ascii")
-        _write_all(self._fh, mark.ljust(HEADER_BYTES, b"\0"))
+        self._set_layout(names, width)
+        _write_all(self._fh, self._mark())
 
     def _append(self, block):
         _write_array(self._fh, block)
@@ -265,7 +336,20 @@ class TraceStore:
         ``names`` and ``length`` are the signals and samples common to every
         run. When a later run reduced them, the common part is copied to a
         second ``.part`` file first. ``meta`` is added to ``traces.json``.
+        After a failure the ``.part`` file is an unfinished one again.
         """
+        try:
+            self._commit(names, length, meta)
+        except BaseException:
+            self.close()
+            try:
+                with open(self.part_path, "r+b", buffering=0) as fh:
+                    _write_all(fh, self._mark())
+            except OSError:
+                pass  # already renamed, or the disk failed: a resume will say so
+            raise
+
+    def _commit(self, names, length, meta):
         names = sorted(names)
         shape = (self.rows, len(names), length)
         source = self.part_path

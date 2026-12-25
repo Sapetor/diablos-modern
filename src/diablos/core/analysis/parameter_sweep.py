@@ -41,6 +41,7 @@ run succeeded.
 import logging
 import numpy as np
 
+from diablos.core.analysis.checkpoint import make_checkpoint
 from diablos.core.analysis.experiment_storage import ExperimentStorage
 from diablos.core.analysis.parallel import run_indexed
 from diablos.core.analysis.resim import iter_blocks_qualified, root_blocks_of, validate_target
@@ -65,6 +66,8 @@ class ParameterSweepRunner:
         keep_traces=True,
         workers=1,
         trace_dir=None,
+        checkpoint_dir=None,
+        checkpoint_every=10,
     ):
         """Sweep one or two parameters across their value grids.
 
@@ -92,6 +95,10 @@ class ParameterSweepRunner:
                 :class:`~diablos.core.analysis.trace_store.DiskTraces` with the
                 same values. Same rules for existing files, cancellation and
                 errors as in ``MonteCarloRunner.run``.
+            checkpoint_dir, checkpoint_every: 1-D and 2-D -- save the progress
+                every ``checkpoint_every`` completed points so that the same
+                call continues after an interruption, as in
+                ``MonteCarloRunner.run``.
 
         Returns:
             A sweep-result dict (see module docstring).
@@ -140,9 +147,28 @@ class ParameterSweepRunner:
                 for axi, (_b, bn, pn, values) in enumerate(resolved)
             }
 
-        with ExperimentStorage(n_points, trace_dir, kind="sweep") as storage:
+        keep_traces = bool(keep_traces) and mode == "1d"
+        checkpoint = None
+        if checkpoint_dir is not None:
+            assignments = [assignments_for(k) for k in range(n_points)]
+            assignments_for = assignments.__getitem__
+            checkpoint = make_checkpoint(
+                checkpoint_dir,
+                checkpoint_every,
+                dsim,
+                sim_time,
+                sim_dt,
+                assignments,
+                kind="sweep",
+                axes=[[bn, pn, values] for _b, bn, pn, values in resolved],
+                traces=[keep_traces, trace_dir is not None],
+            )
+
+        with ExperimentStorage(
+            n_points, trace_dir, "sweep", checkpoint, keep_traces=keep_traces
+        ) as storage:
             acc = SweepAccumulator(mode, shape, keep_traces=keep_traces, store=storage.store)
-            storage.acc = acc
+            start = storage.attach(acc)
             try:
                 run_indexed(
                     dsim,
@@ -156,6 +182,7 @@ class ParameterSweepRunner:
                     progress_cb=progress_cb,
                     cancel_cb=cancel_cb,
                     label="sweep point",
+                    start=start,
                 )
             finally:
                 for (bn, pn), val in original.items():
