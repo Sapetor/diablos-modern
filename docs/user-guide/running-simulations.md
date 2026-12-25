@@ -344,7 +344,10 @@ block that cannot be sampled, to a transport delay under the fixed-step
 instant (a discrete controller and a ZOH in a loop with no continuous plant, or
 one sampled `RK4` Integrator round a Gain). Any other single sampled block that
 feeds itself exports with a warning: the script repeats the fast solver, which
-reads that feedback one sample late.
+reads that feedback one sample late. A jump delayed exactly onto a sample
+instant, or passed through two transport delays, also gives a warning, because
+the fast solver is inaccurate there. The menu command shows warnings in a dialog
+after writing the file.
 
 ## Troubleshooting
 

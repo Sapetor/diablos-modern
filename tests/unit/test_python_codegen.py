@@ -1351,6 +1351,229 @@ class TestDelayExport:
         )
         assert _max_diff(generated, reference) <= 1e-9
 
+    @pytest.mark.parametrize(
+        "feeder_ts, edge, sim_dt, final", [(0.4, 0.6, 0.05, 1.28), (0.5, 0.7, 0.01, 1.2)]
+    )
+    def test_an_unrelated_step_edge_does_not_move_a_sample(
+        self, qapp, tmp_path, feeder_ts, edge, sim_dt, final
+    ):
+        """The edge rounds to just below the instant k*0.1. Sampled at the edge, the
+        delay is read just before the feeder's update and z2 is a level low."""
+        assert 0 < round(edge / 0.1) * 0.1 - edge < 1e-15
+        b = _wire(
+            [
+                ("r", "Ramp", {"slope": 1.0, "delay": 0.0}),
+                ("z1", "ZeroOrderHold", {"sampling_time": feeder_ts}),
+                ("d", "TransportDelay", {"delay_time": 0.2}),
+                ("z2", "ZeroOrderHold", {"sampling_time": 0.1}),
+                ("x", "Integrator", {"init_conds": 0.0}),
+                ("s", "Step", {"value": 1.0, "delay": edge, "type": "up"}),
+                ("sc", "Scope", {"labels": "x, z2, s"}, 3, 0),
+            ],
+            [
+                ("r", "z1", 0),
+                ("z1", "d", 0),
+                ("d", "z2", 0),
+                ("z2", "x", 0),
+                ("x", "sc", 0),
+                ("z2", "sc", 1),
+                ("s", "sc", 2),
+            ],
+            2.0,
+            sim_dt,
+        )
+        generated, reference = _export_and_reference(b, tmp_path)
+        q = np.floor(np.ravel(generated["t"]) / 0.1 + 1e-9) * 0.1 - 0.2
+        exact = np.maximum(np.floor(q / feeder_ts + 1e-9) * feeder_ts, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["z2"]), exact, atol=1e-12)
+        # The app restarts 1e-11 of the run after the edge: 2e-11 times a jump of 0.5.
+        assert np.ravel(generated["x"])[-1] == pytest.approx(final, abs=1e-10)
+        assert _max_diff(generated, reference) <= 1e-10
+
+    @staticmethod
+    def _two_delays(source, tau1, tau2, sim_time, sim_dt, middle=()):
+        chain = [("s",) + source, ("d1", "TransportDelay", {"delay_time": tau1}), *middle]
+        chain += [
+            ("d2", "TransportDelay", {"delay_time": tau2}),
+            ("x", "Integrator", {"init_conds": 0.0}),
+            ("sc", "Scope", {"labels": "x"}, 1, 0),
+        ]
+        names = [block[0] for block in chain]
+        return _wire(chain, [(a, b, 0) for a, b in zip(names, names[1:])], sim_time, sim_dt)
+
+    @pytest.mark.parametrize("solver, sim_dt", [("RK45", 0.05), ("LSODA", 0.01)])
+    @pytest.mark.parametrize("tau1, tau2", [(0.33, 0.27), (0.1, 0.3)])
+    @pytest.mark.parametrize("shaper", ["Saturation", "Abs"])
+    def test_a_jump_across_a_corner(self, qapp, tmp_path, solver, sim_dt, tau1, tau2, shaper):
+        """The Saturation's (Abs's) own input jumps, inside a segment (0.83) or right
+        behind its start (0.6): the splines on either side of the jump must each end
+        on their own side's value. One shared value left 1e-6 to 4e-3."""
+        params = {"min": -0.5, "max": 0.5} if shaper == "Saturation" else {}
+        middle = [("n", shaper, params)]
+        if shaper == "Abs":  # a jump from -0.2 to 0.8 crosses zero
+            middle.insert(0, ("o", "Sum", {"sign": "+-"}, 2, 1))
+        step = ("Step", {"value": 1.0, "delay": 0.5, "type": "up"})
+        b = self._two_delays(step, tau1, tau2, 2.0, sim_dt, middle)
+        before, after = 0.0, 0.5
+        if shaper == "Abs":
+            offset = b.add_block("Constant", 0, 0, name="c", params={"value": 0.2})
+            b.connect(offset, 0, "o", 1)
+            before, after = 0.2, 0.8
+        generated, reference = _export_and_reference(b, tmp_path, solver=solver)
+        t = np.ravel(generated["t"])
+        exact = before * np.maximum(t - tau2, 0.0)
+        exact += (after - before) * np.maximum(t - 0.5 - tau1 - tau2, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["x"]), exact, atol=1e-9)
+        assert _max_diff(generated, reference) <= 1e-9
+
+    @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
+    def test_a_jump_onto_the_clip_level(self, qapp, tmp_path, sim_dt):
+        """A delayed step of exactly the limit. The fast solver stops with an error
+        here (tasks/todo.md), so only the closed form is compared."""
+        from diablos.core import cli
+
+        sat = [("n", "Saturation", {"min": -0.5, "max": 0.5})]
+        step = ("Step", {"value": 0.5, "delay": 0.5, "type": "up"})
+        path, script = str(tmp_path / "d.diablos"), str(tmp_path / "d.py")
+        self._two_delays(step, 0.33, 0.27, 2.0, sim_dt, sat).save(path)
+        cli.export_python(path, out_path=script)
+        out = _run_generated(script, str(tmp_path / "o.npz"), ["--no-plot"])
+        exact = 0.5 * np.maximum(np.ravel(out["t"]) - 1.1, 0.0)
+        np.testing.assert_allclose(np.ravel(out["x"]), exact, atol=1e-9)
+
+    @pytest.mark.parametrize("solver", ["RK45", "LSODA"])
+    @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
+    def test_a_saturated_loop_with_a_delay_on_both_sides(self, qapp, tmp_path, solver, sim_dt):
+        """Step -> gain 2 -> delay 0.33 -> Saturation -> delay 0.27 -> 1/(s + 1), closed."""
+        b = _wire(
+            [
+                ("r", "Step", {"value": 1.0, "delay": 0.5, "type": "up"}),
+                ("e", "Sum", {"sign": "+-"}, 2, 1),
+                ("k", "Gain", {"gain": 2.0}),
+                ("d1", "TransportDelay", {"delay_time": 0.33}),
+                ("n", "Saturation", {"min": -1.5, "max": 1.5}),
+                ("d2", "TransportDelay", {"delay_time": 0.27}),
+                ("p", "TranFn", {"numerator": [1.0], "denominator": [1.0, 1.0]}),
+                ("sc", "Scope", {"labels": "y"}, 1, 0),
+            ],
+            [
+                ("r", "e", 0),
+                ("p", "e", 1),
+                ("e", "k", 0),
+                ("k", "d1", 0),
+                ("d1", "n", 0),
+                ("n", "d2", 0),
+                ("d2", "p", 0),
+                ("p", "sc", 0),
+            ],
+            5.0,
+            sim_dt,
+        )
+        generated, reference = _export_and_reference(b, tmp_path, solver=solver)
+        t, y = np.ravel(generated["t"]), np.ravel(generated["y"])
+        first = t <= 1.55  # still clipped at 1.5
+        exact = 1.5 * (1.0 - np.exp(-np.maximum(t - 1.1, 0.0)))
+        np.testing.assert_allclose(y[first], exact[first], atol=2e-9)
+        # Smooth after that; the two runs stop their solvers at different points.
+        assert _max_diff(generated, reference) <= 1e-8
+
+    @staticmethod
+    def _warnings(builder, tmp_path):
+        from diablos.core import cli
+
+        path = str(tmp_path / "w.diablos")
+        builder.save(path)
+        dsim, sim = cli.load_diagram(path)
+        generator = PythonCodeGenerator(
+            dsim.blocks_list, dsim.line_list, sim_time=sim["sim_time"], sim_dt=sim["sim_dt"]
+        )
+        generator.generate()
+        return generator.warnings
+
+    @pytest.mark.parametrize(
+        "source, ts1, tau, late",
+        [
+            ("Ramp", 0.1, 0.1, True),
+            ("Ramp", 0.2, 0.1, True),
+            ("Ramp", 0.1, 0.15, False),
+            ("Ramp", 0.4, 0.2, False),
+            ("Step", None, 0.1, True),
+            ("Step", None, 0.15, False),
+        ],
+    )
+    def test_a_jump_delayed_onto_a_sample_instant_warns(
+        self, qapp, tmp_path, source, ts1, tau, late
+    ):
+        """The fast solver samples the value from before the jump when t - tau falls
+        just below it. The script repeats that; the export must say so."""
+        if source == "Ramp":
+            blocks = [("s", "Ramp", {"slope": 1.0, "delay": 0.0})]
+        else:
+            blocks = [("s", "Step", {"value": 1.0, "delay": 0.3, "type": "up"})]
+        if ts1 is not None:
+            blocks.append(("z1", "ZeroOrderHold", {"sampling_time": ts1}))
+        blocks += [
+            ("d", "TransportDelay", {"delay_time": tau}),
+            ("z2", "ZeroOrderHold", {"sampling_time": 0.1}),
+            ("sc", "Scope", {"labels": "z"}, 1, 0),
+        ]
+        names = [blk[0] for blk in blocks]
+        b = _wire(blocks, [(p, q, 0) for p, q in zip(names, names[1:])], 2.0, 0.05)
+        generated, reference = _export_and_reference(b, tmp_path)
+        q = np.floor(np.ravel(generated["t"]) / 0.1 + 1e-9) * 0.1 - tau
+        if ts1 is None:
+            exact = (q >= 0.3 - 1e-9).astype(float)
+        else:
+            exact = np.maximum(np.floor(q / ts1 + 1e-9) * ts1, 0.0)
+        assert _max_diff(generated, reference) <= 1e-12
+        wrong = np.max(np.abs(np.ravel(reference["signals"]["z"]) - exact)) > 1e-6
+        # If this fails because the fast solver was fixed, drop the warning
+        # (PythonCodeGenerator._warn_delayed_jumps).
+        assert bool(wrong) == late
+        found = self._warnings(b, tmp_path)
+        assert len(found) == (1 if late else 0)
+        assert not late or "one sample period late" in found[0]
+
+    def test_a_jump_through_two_delays_warns(self, qapp, tmp_path):
+        """The second delay's spline runs across the first one's jump, in the fast
+        solver as in the script."""
+        step = ("Step", {"value": 1.0, "delay": 0.6, "type": "up"})
+        b = self._two_delays(step, 0.07, 0.1, 2.0, 0.05)
+        generated, reference = _export_and_reference(b, tmp_path)
+        exact = np.maximum(np.ravel(generated["t"]) - 0.77, 0.0)
+        assert np.max(np.abs(np.ravel(reference["signals"]["x"]) - exact)) > 1e-3
+        assert _max_diff(generated, reference) <= 1e-9
+        found = self._warnings(b, tmp_path)
+        assert len(found) == 1 and "smooth curve" in found[0]
+        # No jump, or a continuous state in between: nothing to report.
+        sine = ("Sine", {"amplitude": 1.0, "omega": 2.0, "init_angle": 0.0})
+        assert not self._warnings(self._two_delays(sine, 0.07, 0.1, 2.0, 0.05), tmp_path)
+        lag = [("p", "TranFn", {"numerator": [1.0], "denominator": [1.0, 1.0]})]
+        assert not self._warnings(self._two_delays(step, 0.07, 0.1, 2.0, 0.05, lag), tmp_path)
+
+    def test_a_long_loop_through_a_short_delay_is_examined_quickly(self, qapp, tmp_path):
+        """Every sample recirculates through the delay; the search is bounded."""
+        b = _wire(
+            [
+                ("r", "Ramp", {"slope": 1.0, "delay": 0.0}),
+                ("z", "ZeroOrderHold", {"sampling_time": 0.01}),
+                ("e", "Sum", {"sign": "++"}, 2, 1),
+                ("d", "TransportDelay", {"delay_time": 0.0137}),
+                ("g", "Gain", {"gain": 0.5}),
+                ("sc", "Scope", {"labels": "y"}, 1, 0),
+            ],
+            [
+                ("r", "z", 0),
+                ("z", "e", 0),
+                ("g", "e", 1),
+                ("e", "d", 0),
+                ("d", "g", 0),
+                ("d", "sc", 0),
+            ],
+            200.0,
+        )
+        assert any("smooth curve" in w for w in self._warnings(b, tmp_path))
+
     def test_vector_through_a_delay_keeps_the_scope_width(self, qapp, tmp_path):
         """The delay's initial value is a scalar; both Scopes keep that width."""
         b = _wire(

@@ -88,6 +88,21 @@ checkable (2026-10-02 pass noted per item).
   "inhomogeneous shape" when the scalar initial value meets the vector (the
   script fails too). Python export done 2026-12-25: same scheme, transcribed into the
   script; `TestDelayExport` in `tests/unit/test_python_codegen.py`.
+- [ ] **Compiled TransportDelay mishandles two kinds of delayed jump** (found
+  2026-12-25; the interpreter is right in both, up to its time step for the
+  Integrator). (1) A jump that arrives at a sample instant can be sampled one
+  period late, because `t - tau` falls below the start of the segment holding
+  the new value: by rounding (Ramp -> ZOH 0.1 -> delay 0.1 -> ZOH 0.1 ->
+  Integrator, dt 0.05: x(2) = 1.68, exact 1.71), or always behind a Step edge,
+  where the solver restarts 1e-11 of the run after the edge (Step at 0.3 ->
+  delay 0.1 -> ZOH 0.1). (2) A jump through two delays falls inside a segment
+  of the second one, whose cubic spline runs across it (Step at 0.6 -> delay
+  0.07 -> delay 0.1 -> Integrator: 5.9e-3 at dt 0.05, 1.1e-3 at dt 0.01).
+  Likely fix: breakpoints at the delayed edges and sample instants, and a
+  right-continuous read for `make_sample_hook`. The exporter reproduces both
+  and warns; when the solver is fixed, change the script the same way and drop
+  `PythonCodeGenerator._warn_delayed_jumps` (its tests in `TestDelayExport`
+  then fail).
 - [x] **Compiled RateLimiter started at 0** (2026-10-10). The block latches
   its first input, `y(0) = u(0)`, unknown when `_alloc_rate_limiter` allocates
   the state. The kernel now exposes `seed_state` and

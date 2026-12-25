@@ -445,14 +445,28 @@ does: integration stops exactly at every sample instant, the blocks' difference
 equations update there (feeders first), and their outputs hold in between.
 A sampled Integrator set to `RK4` takes one of its four stages per sample, in
 the app and in the script, so it advances by one sample time every four samples;
-the export logs a warning. Pick `FWD_EULER` or `TUSTIN` to integrate over
+the export gives a warning. Pick `FWD_EULER` or `TUSTIN` to integrate over
 elapsed time.
 
 A constant `TransportDelay` exports too when the solver is adaptive: the script
 stops at every multiple of the delay and reads the recorded history of the
 input, as the fast solver does. The recorded history is split where a
-Saturation or Abs has a corner, so a saturated actuator with dead time keeps the
-solver's accuracy.
+Saturation or Abs has a corner, also when its input jumps across the corner, so
+a saturated actuator with dead time keeps the solver's accuracy.
+
+The fast solver gets two kinds of delayed jump wrong. The script repeats its
+result and the export gives a warning. Compare with the fast solver turned off:
+
+- a Step edge or a sampled value whose delayed copy arrives exactly at a sample
+  instant of another sampled block (a delay of 0.1 s between two ZeroOrderHold
+  blocks at 0.1 s, say) can be sampled one period late;
+- a jump that passes through two delays in series distorts the second delay's
+  output around the jump, by less with a smaller time step. This does not happen
+  when the jump crosses a limit of a Saturation, or the zero of an Abs, between
+  the two delays.
+
+The menu command shows the warnings in a dialog after it writes the file; the
+`export-python` command logs them.
 
 One sampled block that feeds itself through direct-feedthrough blocks (a
 discrete accumulator round a Gain, say) exports with a warning: the fast solver
