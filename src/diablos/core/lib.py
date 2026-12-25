@@ -961,18 +961,41 @@ class DSim:
         """
         return self.engine.check_compilability(self.engine.active_blocks_list or root_blocks)
 
-    def _discard_compiled_error(self):
-        """Forget why the compiled run failed before the interpreter takes over.
+    def _restart_on_interpreter(self) -> bool:
+        """Take a failed compiled run back to t = 0 so the interpreter can do it.
 
-        The outcome of the run is now the interpreter's: a leftover
-        ``error_msg`` would report a run that completes as failed. The reason
-        stays in ``engine.last_solver_diagnostics`` and in the log.
+        The compiled run may have failed in its replay, after overwriting the
+        Scope histories and advancing block state, so continuing from the
+        first initialization would drop the t = 0 sample. The engine is
+        initialized again, as for a new run.
+
+        The outcome is now the interpreter's: a leftover ``error_msg`` would
+        report a run that completes as failed. The reason moves to
+        ``engine.compiled_run_failure``, where
+        ``SimulationEngine.get_compile_fallback_reason`` finds it.
+
+        Returns False, with ``error_msg`` set, if the initialization fails.
         """
-        logger.warning(
-            "Compiled run failed (%s); continuing with the interpreter.",
-            self.engine.error_msg or "solver failure",
+        engine = self.engine
+        reason = (
+            engine.error_msg or engine.last_solver_diagnostics.get("message") or "solver failure"
         )
+        logger.warning("Compiled run failed (%s); continuing with the interpreter.", reason)
+        engine.compiled_run_failure = reason
         self.error_msg = ""
+        self.time_step = 0
+        self._timeline_list = [self.time_step]
+        self.timeline = np.array([self.time_step])
+        engine.reset_memblocks()
+        if not engine.initialize_execution(*self.get_root_context()):
+            self.execution_failed(engine.error_msg or "Engine init failed")
+            return False
+        engine.reset_execution_data()
+        engine.identify_memory_blocks()
+        self.rk45_len = engine.count_rk45_integrators()
+        self.rk_counter = 1  # as after execution_init: the t = 0 pass is done
+        self.execution_initialized = True
+        return True
 
     def execution_batch(self, progress_cb=None, cancel_cb=None, defer_plots=False) -> None:
         """Run the entire simulation as fast as possible.
@@ -996,6 +1019,7 @@ class DSim:
         # Drop any diagnostics from a previous run so the interpreter path (which
         # records none) never surfaces a stale compiled-solver summary.
         self.engine.last_solver_diagnostics = {}
+        self.engine.compiled_run_failure = None
         # FAST SOLVER CHECK
         # Check if fast solver is enabled (default True if attr missing)
         use_fast = getattr(self, "use_fast_solver", True)
@@ -1051,7 +1075,8 @@ class DSim:
                     logger.warning(f"Failed to record run history: {e}")
 
                 return
-            self._discard_compiled_error()
+            if not self._restart_on_interpreter():
+                return
 
         logger.info("System not fully compilable. Using Interpreter Mode.")
         self.last_solver_type = "Standard (Interpreter)"
@@ -1100,6 +1125,7 @@ class DSim:
             # As in execution_init: the interpreter path records no
             # diagnostics, so a previous compiled run's must not survive it.
             self.engine.last_solver_diagnostics = {}
+            self.engine.compiled_run_failure = None
             self.time_step = 0
             self._timeline_list = [self.time_step]
             self.timeline = np.array([self.time_step])
@@ -1179,7 +1205,8 @@ class DSim:
                     self.execution_initialized = False
                     return (True, "")
                 # Fall through to interpreter if compiled fails
-                self._discard_compiled_error()
+                if not self._restart_on_interpreter():
+                    return (False, self.error_msg)
 
             # Interpreter mode
             steps = 0

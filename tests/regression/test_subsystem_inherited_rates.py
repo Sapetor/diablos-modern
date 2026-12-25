@@ -690,3 +690,332 @@ class TestInterpreterRescuesAFailedCompiledRun:
         dsim.execution_batch(defer_plots=True)
         assert dsim.last_solver_type == "Standard (Interpreter)"
         assert dsim.error_msg == ""  # the GUI reports a failed run when this is set
+
+    @staticmethod
+    def _unresolvable_in_the_replay(nested):
+        """A FieldProbe whose position is a workspace variable, beside a recorded
+        signal. The solve does not need the probe; its replay handler cannot
+        read the variable, so the compiled run fails after recording samples."""
+        from diablos.core.diagram_builder import DiagramBuilder
+
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        r = b.add_block("Ramp", 100, 100, name="r", params={"slope": 1.0, "delay": 0.0})
+        out = r
+        if nested:
+            z = b.add_block("ZeroOrderHold", 250, 100, name="z", params={"sampling_time": 0.1})
+            tf = {"numerator": [1.0], "denominator": [1.0, -0.5], "sampling_time": 0.0}
+            out = b.add_block("DiscreteTranFn", 400, 100, name="d", params=tf)
+            b.connect(r, 0, z, 0)
+            b.connect(z, 0, out, 0)
+        sc = b.add_block(
+            "Scope", 550, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0
+        )
+        m = b.add_block("Mux", 250, 250, name="m", in_ports=2)
+        f = b.add_block("FieldProbe", 400, 250, name="f", params={"position": "p0"})
+        sp = b.add_block(
+            "Scope", 550, 250, name="sp", params={"labels": "probe"}, in_ports=1, out_ports=0
+        )
+        b.connect(out, 0, sc, 0)
+        b.connect(r, 0, m, 0)
+        b.connect(r, 0, m, 1)
+        b.connect(m, 0, f, 0)
+        b.connect(f, 0, sp, 0)
+        return b
+
+    def _load_unresolvable(self, tmp_path, nested):
+        dsim = _load(self._unresolvable_in_the_replay(nested), tmp_path)
+        dsim.workspace.variables["p0"] = 0.5
+        if nested:
+            _wrap(dsim, _by_fn(dsim, "DiscreteTranFn")[0])
+        return dsim
+
+    @staticmethod
+    def _assert_rescued(dsim, t, sig, nested):
+        np.testing.assert_allclose(t, 0.05 * np.arange(21), rtol=0, atol=1e-12)
+        assert sig["y"].shape == sig["probe"].shape == t.shape
+        np.testing.assert_allclose(sig["probe"], t, rtol=0, atol=1e-12)
+        if nested:
+            _assert_staircase(t, sig["y"], period=0.1)
+        else:
+            np.testing.assert_allclose(sig["y"], t, rtol=0, atol=1e-12)
+        assert dsim.engine.last_solver_diagnostics["failure_stage"] == "exception"
+        assert "p0" in dsim.engine.get_compile_fallback_reason()
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_failure_in_the_replay_keeps_every_sample(self, qapp, tmp_path, nested):
+        """The replay had already overwritten the Scope histories, so the
+        interpreter's traces came out one sample short and one step early."""
+        dsim = self._load_unresolvable(tmp_path, nested)
+        for _ in range(2):  # a second run starts from what the first one left
+            t, sig = _run(dsim, 1.0, 0.05)
+            self._assert_rescued(dsim, t, sig, nested)
+
+        dsim.workspace.variables["p0"] = 0.25
+        dsim.use_fast_solver = False
+        _run(dsim, 1.0, 0.05)
+        assert dsim.engine.get_compile_fallback_reason() is None  # not the old failure
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_batch_run_keeps_every_sample_and_the_reason(self, qapp, tmp_path, nested):
+        from diablos.core.analysis.resim import harvest_scope_signals
+
+        dsim = self._load_unresolvable(tmp_path, nested)
+        dsim.sim_time, dsim.sim_dt = 1.0, 0.05
+        assert dsim.execution_init(ask=False), dsim.error_msg
+        dsim.execution_batch(defer_plots=True)
+        assert dsim.error_msg == ""
+        assert dsim.last_solver_type == "Standard (Interpreter)"
+        data = harvest_scope_signals(dsim)
+        sig = {k: np.ravel(v) for k, v in data["signals"].items()}
+        self._assert_rescued(dsim, np.ravel(data["timeline"]), sig, nested)
+        # What the GUI appends to "Simulation finished [Standard (Interpreter)]".
+        summary = dsim.last_solver_diagnostics_summary
+        assert summary.startswith("fast solver failed") and "p0" in summary
+
+
+# ------------------------------------------------ relays behind sampled signals
+
+
+RELAY = {"upper": 0.5, "lower": -0.5, "high": 1.0, "low": -1.0}
+
+
+def _relay_values(u, relay=RELAY):
+    """The relay rule applied to the samples ``u``, starting low."""
+    state, out = relay["low"], []
+    for value in u:
+        if value >= relay["upper"]:
+            state = relay["high"]
+        elif value <= relay["lower"]:
+            state = relay["low"]
+        out.append(state)
+    return np.array(out)
+
+
+def _at_samples(values, t, period=0.1):
+    return np.asarray(values)[np.floor(t / period + 1e-9).astype(int)]
+
+
+def _sine_filter_relay():
+    """Sine -> ZOH(0.1) -> (z + .2)/(z - .2), inherited rate -> relay -> Scope."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=2.0, sim_dt=0.05)
+    sine = {"amplitude": 2.0, "omega": 2.0 * np.pi, "init_angle": 0.1}
+    s = b.add_block("Sine", 100, 100, name="s", params=sine)
+    z = b.add_block("ZeroOrderHold", 250, 100, name="z", params={"sampling_time": 0.1})
+    tf = {"numerator": [1.0, 0.2], "denominator": [1.0, -0.2], "sampling_time": 0.0}
+    d = b.add_block("DiscreteTranFn", 400, 100, name="d", params=tf)
+    h = b.add_block("Hysteresis", 550, 100, name="h", params=RELAY)
+    sc = b.add_block("Scope", 700, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    for src, dst in [(s, z), (z, d), (d, h), (h, sc)]:
+        b.connect(src, 0, dst, 0)
+    return b
+
+
+def _digital_relay_loop():
+    """1 -> Sum -> relay -> ZOH(0.1) -> 0.3/(z - 0.9), inherited rate -> Sum."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=3.0, sim_dt=0.05)
+    r = b.add_block("Constant", 100, 100, name="r", params={"value": 1.0})
+    e = b.add_block("Sum", 250, 100, name="e", params={"sign": "+-"}, in_ports=2)
+    relay = {"upper": 0.1, "lower": -0.1, "high": 1.0, "low": 0.0}
+    h = b.add_block("Hysteresis", 400, 100, name="h", params=relay)
+    z = b.add_block("ZeroOrderHold", 550, 100, name="z", params={"sampling_time": 0.1})
+    tf = {"numerator": [0.3], "denominator": [1.0, -0.9], "sampling_time": 0.0}
+    d = b.add_block("DiscreteTranFn", 700, 100, name="d", params=tf)
+    sc = b.add_block("Scope", 850, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    for src, dst in [(r, e), (e, h), (h, z), (z, d), (d, sc)]:
+        b.connect(src, 0, dst, 0)
+    b.connect(d, 0, e, 1)
+    return b
+
+
+def _relay_drives_plant():
+    """1 -> Sum -> ZOH(0.1) -> PI, inherited rate -> relay (0 or 3) -> 1/(0.5s + 1) -> Sum."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=3.0, sim_dt=0.01)
+    r = b.add_block("Constant", 100, 100, name="r", params={"value": 1.0})
+    e = b.add_block("Sum", 250, 100, name="e", params={"sign": "+-"}, in_ports=2)
+    z = b.add_block("ZeroOrderHold", 400, 100, name="z", params={"sampling_time": 0.1})
+    pi = {"numerator": [2.0, -1.8], "denominator": [1.0, -1.0], "sampling_time": 0.0}
+    d = b.add_block("DiscreteTranFn", 550, 100, name="d", params=pi)
+    relay = {"upper": 0.1, "lower": -0.1, "high": 3.0, "low": 0.0}
+    h = b.add_block("Hysteresis", 700, 100, name="h", params=relay)
+    g = b.add_block(
+        "TranFn", 850, 100, name="g", params={"numerator": [1.0], "denominator": [0.5, 1.0]}
+    )
+    sc = b.add_block("Scope", 1000, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    for src, dst in [(r, e), (e, z), (z, d), (d, h), (h, g), (g, sc)]:
+        b.connect(src, 0, dst, 0)
+    b.connect(g, 0, e, 1)
+    return b
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("solver", ["RK45", "RK4"])
+class TestRelayBehindASampledSignal:
+    """A sampled signal jumps over the relay's threshold, so the solver has no
+    crossing to locate; the relay used to keep its first mode."""
+
+    @staticmethod
+    def _run_wrapped(builder, tmp_path, solver, nested, sim_time, sim_dt):
+        dsim = _load(builder, tmp_path)
+        if nested:
+            _wrap(dsim, _by_fn(dsim, "DiscreteTranFn")[0])
+        dsim.solver_method = solver
+        t, sig = _run(dsim, sim_time, sim_dt)
+        _assert_hybrid(dsim, "scipy+hybrid" if solver == "RK45" else "fixed_step+hybrid")
+        return t, sig["y"]
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_open_chain(self, qapp, tmp_path, solver, nested):
+        t, y = self._run_wrapped(_sine_filter_relay(), tmp_path, solver, nested, 2.0, 0.05)
+        u = 2.0 * np.sin(2.0 * np.pi * 0.1 * np.arange(21) + 0.1)
+        v = signal.lfilter([1.0, 0.2], [1.0, -0.2], u)
+        expected = _relay_values(v)
+        assert np.count_nonzero(np.diff(expected)) == 4
+        np.testing.assert_array_equal(y, _at_samples(expected, t))
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_relay_between_sampled_blocks(self, qapp, tmp_path, solver, nested):
+        """The hold behind the relay samples the mode that the plant's new
+        output has just caused."""
+        t, y = self._run_wrapped(_digital_relay_loop(), tmp_path, solver, nested, 3.0, 0.05)
+        state, x, expected = 0.0, 0.0, []
+        for _ in range(31):
+            expected.append(x)
+            if 1.0 - x >= 0.1:
+                state = 1.0
+            elif 1.0 - x <= -0.1:
+                state = 0.0
+            x = 0.9 * x + 0.3 * state
+        assert 1.1 < max(expected) < 2.0
+        np.testing.assert_allclose(y, _at_samples(expected, t), rtol=0, atol=1e-12)
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_relay_drives_a_continuous_plant(self, qapp, tmp_path, solver, nested):
+        t, y = self._run_wrapped(_relay_drives_plant(), tmp_path, solver, nested, 3.0, 0.01)
+        x, u, e_prev, state, starts, drives = 0.0, 0.0, 0.0, 0.0, [], []
+        for _ in range(31):
+            e = 1.0 - x
+            u += 2.0 * e - 1.8 * e_prev
+            e_prev = e
+            state = 3.0 if u >= 0.1 else 0.0 if u <= -0.1 else state
+            starts.append(x)
+            drives.append(state)
+            x = state + (x - state) * np.exp(-0.2)
+        assert len(set(drives[5:])) == 2  # it limit-cycles
+        k = np.floor(t / 0.1 + 1e-9).astype(int)
+        x0, drive = np.array(starts)[k], np.array(drives)[k]
+        expected = drive + (x0 - drive) * np.exp(-2.0 * (t - 0.1 * k))
+        np.testing.assert_allclose(y, expected, rtol=0, atol=1e-7)
+
+    def test_a_mix_of_fresh_and_held_samples_does_not_switch(self, qapp, tmp_path, solver):
+        """Both holds carry the same ramp, so their difference is 0 at every
+        instant. Between their updates it is 0.1, which must leave no trace."""
+        from diablos.core.diagram_builder import DiagramBuilder
+
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        r = b.add_block("Ramp", 100, 100, name="r", params={"slope": 1.0, "delay": 0.0})
+        hold = {"sampling_time": 0.1}
+        z1 = b.add_block("ZeroOrderHold", 250, 50, name="z1", params=hold)
+        z2 = b.add_block("ZeroOrderHold", 250, 150, name="z2", params=hold)
+        e = b.add_block("Sum", 400, 100, name="e", params={"sign": "+-"}, in_ports=2)
+        relay = dict(RELAY, upper=0.05, lower=-0.05)
+        h = b.add_block("Hysteresis", 550, 100, name="h", params=relay)
+        z3 = b.add_block("ZeroOrderHold", 700, 100, name="z3", params=hold)
+        sc = b.add_block(
+            "Scope", 850, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0
+        )
+        for src, dst, port in [(r, z1, 0), (r, z2, 0), (z1, e, 0), (z2, e, 1)]:
+            b.connect(src, 0, dst, port)
+        for src, dst in [(e, h), (h, z3), (z3, sc)]:
+            b.connect(src, 0, dst, 0)
+        _, y = self._run_wrapped(b, tmp_path, solver, False, 1.0, 0.05)
+        np.testing.assert_array_equal(y, -1.0)
+
+    def test_relay_switches_between_the_instants_too(self, qapp, tmp_path, solver):
+        """A relay on a continuous signal beside a slow hold. The fixed-step
+        replay used to show its switches only at the hold's instants."""
+        from diablos.core.diagram_builder import DiagramBuilder
+
+        b = DiagramBuilder(sim_time=2.0, sim_dt=0.05)
+        sine = {"amplitude": 2.0, "omega": 2.0 * np.pi, "init_angle": 0.1}
+        s = b.add_block("Sine", 100, 100, name="s", params=sine)
+        h = b.add_block("Hysteresis", 250, 50, name="h", params=RELAY)
+        z = b.add_block("ZeroOrderHold", 250, 150, name="z", params={"sampling_time": 0.5})
+        params = {"labels": "y, held"}
+        sc = b.add_block("Scope", 400, 100, name="sc", params=params, in_ports=2, out_ports=0)
+        b.connect(s, 0, h, 0)
+        b.connect(s, 0, z, 0)
+        b.connect(h, 0, sc, 0)
+        b.connect(z, 0, sc, 1)
+        t, y = self._run_wrapped(b, tmp_path, solver, False, 2.0, 0.05)
+        expected = _relay_values(2.0 * np.sin(2.0 * np.pi * t + 0.1))
+        np.testing.assert_array_equal(y, expected)
+
+
+# ------------------------------------------------- loops through a lossy channel
+
+
+def _networked_loop(min_delay, max_delay):
+    """1 -> Sum -> ZOH(0.1) -> Gain 0.5 -> NetworkChannel, lossless -> Sum."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+    r = b.add_block("Constant", 100, 100, name="r", params={"value": 1.0})
+    e = b.add_block("Sum", 250, 100, name="e", params={"sign": "+-"}, in_ports=2)
+    z = b.add_block("ZeroOrderHold", 400, 100, name="z", params={"sampling_time": 0.1})
+    g = b.add_block("Gain", 550, 100, name="g", params={"gain": 0.5})
+    channel = {"loss_prob": 0.0, "min_delay": min_delay, "max_delay": max_delay}
+    n = b.add_block(
+        "NetworkChannel", 700, 100, name="n", params=dict(channel, sample_time=0.1, seed=3)
+    )
+    sc = b.add_block("Scope", 850, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    for src, dst in [(r, e), (e, z), (z, g), (g, n), (n, sc)]:
+        b.connect(src, 0, dst, 0)
+    b.connect(n, 0, e, 1)
+    return b
+
+
+@pytest.mark.regression
+class TestLoopThroughANetworkChannel:
+    @pytest.mark.parametrize("solver", ["RK45", "RK4"])
+    @pytest.mark.parametrize("min_delay, max_delay", [(0.1, 0.1), (0.06, 0.09), (0.09, 0.06)])
+    def test_a_positive_delay_breaks_the_loop(self, qapp, tmp_path, solver, min_delay, max_delay):
+        """Every packet arrives at the next instant: y[k+1] = 0.5 (1 - y[k])."""
+        dsim = _load(_networked_loop(min_delay, max_delay), tmp_path)
+        dsim.solver_method = solver
+        t, sig = _run(dsim, 1.0, 0.05)
+        _assert_hybrid(dsim, "scipy+hybrid" if solver == "RK45" else "fixed_step+hybrid")
+        y = [0.0]
+        for _ in range(10):
+            y.append(0.5 * (1.0 - y[-1]))
+        np.testing.assert_allclose(sig["y"], _at_samples(y, t), rtol=0, atol=1e-12)
+
+    def test_reading_the_output_early_draws_no_random_number(self, qapp, tmp_path):
+        """Random latencies of one to three samples, replayed with the block's
+        own draws: one per packet for the loss, one for the latency."""
+        dsim = _load(_networked_loop(0.1, 0.3), tmp_path)
+        t, sig = _run(dsim, 1.0, 0.05)
+        _assert_hybrid(dsim)
+        rng = np.random.default_rng(3)
+        queue, held, y = [], 0.0, []
+        for k in range(11):
+            for arrival, value in sorted(queue, key=lambda packet: packet[0]):
+                if arrival <= 0.1 * k + 1e-9:
+                    held = value
+            queue = [p for p in queue if p[0] > 0.1 * k + 1e-9]
+            y.append(held)
+            rng.random()
+            queue.append((0.1 * k + rng.uniform(0.1, 0.3), 0.5 * (1.0 - held)))
+        assert len(set(np.round(y, 9))) > 3
+        np.testing.assert_allclose(sig["y"], _at_samples(y, t), rtol=0, atol=1e-12)
+
+    def test_a_zero_delay_keeps_the_interpreter(self, qapp, tmp_path):
+        dsim = _load(_networked_loop(0.0, 0.1), tmp_path)
+        _run(dsim, 1.0, 0.05)
+        assert _backend(dsim) is None
+        assert "feed each other without a delay" in dsim.engine.get_compile_fallback_reason()

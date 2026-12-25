@@ -368,7 +368,14 @@ def build_diagnostics(
 
 
 def format_diagnostics_for_log(diagnostics: Dict[str, Any]) -> str:
-    """One-line human/log summary of a diagnostics dict."""
+    """One-line human/log summary of a diagnostics dict.
+
+    A failed run is summarized by its failure: its timings and counts would
+    read as those of the interpreter run that replaced it.
+    """
+    if diagnostics.get("success") is False and diagnostics.get("failure_stage"):
+        reason = diagnostics.get("message") or "no reason recorded"
+        return f"fast solver failed at stage '{diagnostics['failure_stage']}': {reason}"
     cache = "hit" if diagnostics.get("compile_cache_hit") else "miss"
     nfev = diagnostics.get("nfev")
     nfev_text = "n/a" if nfev is None else str(nfev)

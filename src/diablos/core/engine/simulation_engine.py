@@ -146,6 +146,9 @@ class SimulationEngine:
         self.compile_cache_hits: int = 0
         self.compile_cache_misses: int = 0
         self.last_solver_diagnostics: Dict[str, Any] = {}
+        # Why a compiled run failed and was done again by the interpreter (DSim
+        # sets it, and clears it when a run starts).
+        self.compiled_run_failure: Optional[str] = None
 
         # Active execution lists (may differ from model if flattened)
         self.active_blocks_list = []
@@ -1479,13 +1482,15 @@ class SimulationEngine:
         return True
 
     def get_compile_fallback_reason(self) -> Optional[str]:
-        """Why the last compilability check sent the run to the interpreter.
+        """Why the last run went to the interpreter.
 
-        ``None`` when the diagram compiles (or nothing has been checked yet).
-        The string names the offending block, e.g.
-        ``"zeroorderhold3 (ZeroOrderHold): it has a discrete sample time"``.
+        Either the compilability check refused the diagram, and the string
+        names the offending block, e.g.
+        ``"zeroorderhold3 (ZeroOrderHold): it has a discrete sample time"``, or
+        the compiled run failed and the string is its error. ``None`` when the
+        diagram compiles and ran (or nothing has been checked yet).
         """
-        return getattr(self.compiler, "last_incompatibility", None)
+        return getattr(self.compiler, "last_incompatibility", None) or self.compiled_run_failure
 
     def clear_compile_cache(self) -> None:
         """Drop the cached compiled RHS, state map, and replay executors."""

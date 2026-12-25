@@ -106,6 +106,12 @@ class TestFormatDiagnostics:
         assert "cache=hit" in text
         assert "nfev=10" in text
 
+    def test_failed_run_is_summarized_by_its_failure(self):
+        text = format_diagnostics_for_log(
+            {"success": False, "failure_stage": "solve", "message": "step too small", "nfev": 10}
+        )
+        assert text == "fast solver failed at stage 'solve': step too small"
+
     def test_miss_and_absent_nfev(self):
         text = format_diagnostics_for_log({"compile_cache_hit": False})
         assert "cache=miss" in text
