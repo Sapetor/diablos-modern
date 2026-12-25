@@ -341,7 +341,10 @@ quietly computes something else. The same applies to a `Step` set to *impulse*
 (it runs on the interpreter, not the compiled path), to a sample time on a
 block that cannot be sampled, to a transport delay under the fixed-step
 `Euler`/`RK4` settings, and to sampled blocks that feed each other at the same
-instant (a discrete controller and a ZOH in a loop with no continuous plant).
+instant (a discrete controller and a ZOH in a loop with no continuous plant, or
+one sampled `RK4` Integrator round a Gain). Any other single sampled block that
+feeds itself exports with a warning: the script repeats the fast solver, which
+reads that feedback one sample late.
 
 ## Troubleshooting
 

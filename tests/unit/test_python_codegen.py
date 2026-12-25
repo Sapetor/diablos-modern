@@ -891,6 +891,52 @@ class TestSampledRk4Integrator:
         for k in range(1, 5):
             np.testing.assert_allclose(held[k], exact[k], atol=1e-14)
 
+    def test_a_scope_on_a_vector_with_a_scalar_initial_condition(self, qapp, tmp_path):
+        """The first held value has width 1, the later ones 2: like the app, the
+        Scope keeps its first width, over all its ports."""
+        b = _wire(
+            [
+                ("u", "Constant", {"value": [1.0, -2.0]}),
+                ("k", "Constant", {"value": 7.0}),
+                (
+                    "i",
+                    "Integrator",
+                    {"init_conds": 0.1, "method": "RK4", "sampling_time": self.TS},
+                ),
+                ("one", "Scope", {"labels": "a"}, 1, 0),
+                ("two", "Scope", {"labels": "b, c"}, 2, 0),
+            ],
+            [("u", "i", 0), ("i", "one", 0), ("i", "two", 0), ("k", "two", 1)],
+            sim_time=1.0,
+        )
+        generated, reference = _export_and_reference(b, tmp_path)
+        assert set(generated.files) == {"t"} | set(reference["signals"])
+        exact = _rk4_stage_sequence(11, self.TS, 0.1, lambda k, _: 1.0)
+        np.testing.assert_allclose(self._at_instants(generated, "a"), exact, atol=1e-14)
+        assert _max_diff(generated, reference) <= 1e-14
+
+    def test_a_run_ending_off_the_output_grid(self, qapp, tmp_path):
+        """No output point is left after the last sample instant."""
+        b = _wire(
+            [
+                ("u", "Constant", {"value": 1.0}),
+                (
+                    "i",
+                    "Integrator",
+                    {"init_conds": 0.0, "method": "RK4", "sampling_time": 0.25},
+                ),
+                ("x", "Integrator", {"init_conds": 0.0}),
+                ("sc", "Scope", {"labels": "x"}, 1, 0),
+            ],
+            [("u", "i", 0), ("i", "x", 0), ("x", "sc", 0)],
+            sim_time=1.05,
+            sim_dt=0.1,
+        )
+        generated, reference = _export_and_reference(b, tmp_path)
+        held = _rk4_stage_sequence(5, 0.25, 0.0, lambda k, _: 1.0)
+        assert np.ravel(generated["x"])[-1] == pytest.approx(0.25 * held[:4].sum(), abs=1e-9)
+        assert _max_diff(generated, reference) <= 1e-12
+
     def test_the_quarter_rate_is_reported(self):
         """Four samples per Ts of integration: right for the app, worth a warning."""
         blocks = [
@@ -908,6 +954,61 @@ class TestSampledRk4Integrator:
 @pytest.mark.unit
 @pytest.mark.slow
 class TestSampledCycleRefusal:
+    @staticmethod
+    def _self_loop(fn, params):
+        return _wire(
+            [
+                ("i", fn, dict(params, sampling_time=0.1)),
+                ("g", "Gain", {"gain": -3.0}),
+                ("sc", "Scope", {"labels": "y"}, 1, 0),
+            ],
+            [("i", "g", 0), ("g", "i", 0), ("i", "sc", 0)],
+            sim_time=1.0,
+        )
+
+    def test_an_rk4_integrator_feeding_itself_is_refused(self, qapp, tmp_path):
+        """One block round a Gain is a loop too. The interpreter follows the stage
+        recursion with same-instant feedback; the fast solver does not."""
+        from diablos.core import cli
+        from diablos.core.analysis.resim import harvest_scope_signals
+
+        path = str(tmp_path / "self.diablos")
+        self._self_loop("Integrator", {"init_conds": 1.0, "method": "RK4"}).save(path)
+        exact = _rk4_stage_sequence(11, 0.1, 1.0, lambda k, held: -3.0 * held)
+        error = {}
+        for fast in (True, False):
+            dsim = cli.run_diagram(path, use_fast_solver=fast)
+            y = np.ravel(harvest_scope_signals(dsim)["signals"]["y"])[::10]
+            error[fast] = float(np.max(np.abs(y - exact)))
+        assert error[False] <= 1e-12
+        assert error[True] > 0.1
+        with pytest.raises(CodegenError, match="feeds itself.*one sample period late"):
+            cli.export_python(path, out_path=str(tmp_path / "self.py"))
+
+    @pytest.mark.parametrize(
+        "fn, params, late",
+        [
+            ("Integrator", {"init_conds": 1.0, "method": "FWD_EULER"}, True),
+            ("DiscreteTranFn", {"numerator": [1.0], "denominator": [1.0, -0.5]}, True),
+            ("ZeroOrderHold", {}, False),
+        ],
+    )
+    def test_other_blocks_feeding_themselves_export_with_a_warning(
+        self, qapp, tmp_path, fn, params, late
+    ):
+        """These exported before cycles were examined. The script still reproduces
+        the fast solver, and the user is told what that loop does."""
+        from diablos.core import cli
+
+        generated, reference = _export_and_reference(self._self_loop(fn, params), tmp_path)
+        assert _max_diff(generated, reference) <= 1e-12
+        dsim, _ = cli.load_diagram(str(tmp_path / "sampled.diablos"))
+        generator = PythonCodeGenerator(dsim.blocks_list, dsim.line_list)
+        generator.generate()
+        assert len(generator.warnings) == 1
+        assert "feeds itself" in generator.warnings[0]
+        assert ("one sample period late" in generator.warnings[0]) is late
+
     def test_the_compiled_run_of_a_cycle_is_still_wrong(self, qapp, tmp_path):
         """Why the exporter refuses: G(z) = 1/(z - 0.5) behind a ZOH with unit
         feedback has the exact solution y[k+1] = 1 - 0.5 y[k]. The interpreter
@@ -1127,6 +1228,128 @@ class TestDelayExport:
         exact = np.minimum(t, 1.0) + s - 2.0 * s**2
         np.testing.assert_allclose(x[t <= 1.25], exact[t <= 1.25], atol=1e-7)
         assert _max_diff(generated, reference) <= 1e-7
+
+    @staticmethod
+    def _through_a_delay(source, tau, sim_time, sim_dt, shaper=None):
+        """source -> [shaper ->] TransportDelay -> Integrator, both in a Scope."""
+        blocks = [("s",) + source, ("d", "TransportDelay", {"delay_time": tau})]
+        wires = [("s", "d", 0)]
+        if shaper is not None:
+            blocks.append(("n",) + shaper)
+            wires = [("s", "n", 0), ("n", "d", 0)]
+        blocks += [
+            ("x", "Integrator", {"init_conds": 0.0}),
+            ("sc", "Scope", {"labels": "x, d"}, 2, 0),
+        ]
+        wires += [("d", "x", 0), ("x", "sc", 0), ("d", "sc", 1)]
+        return _wire(blocks, wires, sim_time, sim_dt)
+
+    @pytest.mark.parametrize("solver", ["RK45", "LSODA"])
+    @pytest.mark.parametrize(
+        "sim_time, sim_dt, tau",
+        [(1.05, 0.1, 0.5), (1.05, 0.1, 0.35), (1.0, 0.3, 0.45), (1.0, 0.07, 0.49)],
+    )
+    def test_a_run_ending_off_the_output_grid(self, qapp, tmp_path, solver, sim_time, sim_dt, tau):
+        """The last k*tau can fall after the last output point (1.05 with tau
+        0.35 leaves a remainder of rounding size only)."""
+        sine = ("Sine", {"amplitude": 1.0, "omega": 2.0, "init_angle": 0.0})
+        b = self._through_a_delay(sine, tau, sim_time, sim_dt)
+        generated, reference = _export_and_reference(b, tmp_path, solver=solver)
+        q = np.maximum(np.ravel(generated["t"]) - tau, 0.0)
+        # Spline of sin(2 t) on nodes up to 0.1 apart: 5/384 h^4 16 = 2e-5.
+        np.testing.assert_allclose(np.ravel(generated["d"]), np.sin(2 * q), atol=2e-5)
+        np.testing.assert_allclose(np.ravel(generated["x"]), np.sin(q) ** 2, atol=1e-6)
+        assert _max_diff(generated, reference) <= 1e-9
+
+    def test_the_time_option_accepts_an_end_off_the_grid(self, qapp, tmp_path):
+        from diablos.core import cli
+
+        sine = ("Sine", {"amplitude": 1.0, "omega": 2.0, "init_angle": 0.0})
+        path, script = str(tmp_path / "d.diablos"), str(tmp_path / "d.py")
+        self._through_a_delay(sine, 0.5, 2.0, 0.01).save(path)
+        cli.export_python(path, out_path=script)
+        out = _run_generated(script, str(tmp_path / "o.npz"), ["--no-plot", "--time", "2.005"])
+        assert np.ravel(out["t"])[-1] == pytest.approx(2.0)
+        assert np.ravel(out["x"])[-1] == pytest.approx(np.sin(1.5) ** 2, abs=1e-7)
+
+    @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
+    @pytest.mark.parametrize("shaper", ["Saturation", "Abs"])
+    def test_a_corner_in_the_delayed_input(self, qapp, tmp_path, shaper, sim_dt):
+        """The recorded spline must not run across a clip or a zero crossing: that
+        leaves 2e-4 to 2e-3 here, whatever RTOL is."""
+        params, corner = {
+            "Saturation": ({"min": -0.5, "max": 0.5}, lambda u: np.clip(u, -0.5, 0.5)),
+            "Abs": ({}, np.abs),
+        }[shaper]
+        sine = ("Sine", {"amplitude": 1.0, "omega": 2.0, "init_angle": 0.0})
+        b = self._through_a_delay(sine, 0.3, 3.0, sim_dt, shaper=(shaper, params))
+        generated, reference = _export_and_reference(b, tmp_path)
+        q = np.maximum(np.ravel(generated["t"]) - 0.3, 0.0)
+        # Interpolation error of the smooth pieces at dt = 0.05: up to 2e-8.
+        np.testing.assert_allclose(np.ravel(generated["d"]), corner(np.sin(2 * q)), atol=2e-8)
+        assert _max_diff(generated, reference) <= 2e-8
+
+    def test_a_corner_exactly_on_a_node(self, qapp, tmp_path):
+        """A ramp through the clip level at t = 0.5, a k*dt/3 of the first segment."""
+        ramp = ("Ramp", {"slope": 1.0, "delay": 0.0})
+        sat = ("Saturation", {"min": -1.0, "max": 0.5})
+        b = self._through_a_delay(ramp, 0.75, 2.0, 0.125, shaper=sat)
+        generated, reference = _export_and_reference(b, tmp_path)
+        q = np.maximum(np.ravel(generated["t"]) - 0.75, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["d"]), np.minimum(q, 0.5), atol=1e-12)
+        assert _max_diff(generated, reference) <= 1e-9
+
+    @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
+    def test_a_saturated_actuator_with_dead_time(self, qapp, tmp_path, sim_dt):
+        """Step -> PI -> Saturation -> delay -> 1/(s + 1), loop closed."""
+        b = _wire(
+            [
+                ("r", "Step", {"value": 1.0, "delay": 0.1, "type": "up"}),
+                ("pi", "PID", {"Kp": 2.0, "Ki": 1.0, "Kd": 0.0, "N": 20.0}, 2, 1),
+                ("n", "Saturation", {"min": -1.5, "max": 1.5}),
+                ("d", "TransportDelay", {"delay_time": 0.25}),
+                ("p", "TranFn", {"numerator": [1.0], "denominator": [1.0, 1.0]}),
+                ("sc", "Scope", {"labels": "y, d, u"}, 3, 0),
+            ],
+            [
+                ("r", "pi", 0),
+                ("p", "pi", 1),
+                ("pi", "n", 0),
+                ("n", "d", 0),
+                ("d", "p", 0),
+                ("p", "sc", 0),
+                ("d", "sc", 1),
+                ("n", "sc", 2),
+            ],
+            5.0,
+            sim_dt,
+        )
+        generated, reference = _export_and_reference(b, tmp_path)
+        t, y = np.ravel(generated["t"]), np.ravel(generated["y"])
+        assert np.max(np.ravel(generated["u"])) == 1.5  # it does clip
+        # Clipped at 1.5 from the step on, so y = 1.5 (1 - exp(-(t - 0.35))) at first.
+        first = t <= 0.6
+        exact = 1.5 * (1.0 - np.exp(-np.maximum(t - 0.35, 0.0)))
+        np.testing.assert_allclose(y[first], exact[first], atol=1e-8)
+        assert _max_diff(generated, reference) <= 1e-8
+
+    @pytest.mark.parametrize(
+        "edge, tau, sim_dt", [(0.45, 0.15, 0.1), (1.05, 0.35, 0.1), (0.9, 0.3, 0.04)]
+    )
+    def test_a_step_edge_just_above_a_multiple_of_the_delay(
+        self, qapp, tmp_path, edge, tau, sim_dt
+    ):
+        """3 * 0.15 = 0.44999999999999996 < 0.45: the segment after it must start
+        on the edge, or its first node records the value before the step."""
+        assert 0 < edge - 3 * tau < 1e-15
+        step = ("Step", {"value": 1.0, "delay": edge, "type": "up"})
+        b = self._through_a_delay(step, tau, 2.0, sim_dt)
+        generated, reference = _export_and_reference(b, tmp_path)
+        t = np.ravel(generated["t"])
+        np.testing.assert_allclose(
+            np.ravel(generated["x"]), np.maximum(t - edge - tau, 0.0), atol=1e-9
+        )
+        assert _max_diff(generated, reference) <= 1e-9
 
     def test_vector_through_a_delay_keeps_the_scope_width(self, qapp, tmp_path):
         """The delay's initial value is a scalar; both Scopes keep that width."""

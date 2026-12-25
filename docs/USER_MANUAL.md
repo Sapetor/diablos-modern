@@ -450,7 +450,14 @@ elapsed time.
 
 A constant `TransportDelay` exports too when the solver is adaptive: the script
 stops at every multiple of the delay and reads the recorded history of the
-input, as the fast solver does.
+input, as the fast solver does. The recorded history is split where a
+Saturation or Abs has a corner, so a saturated actuator with dead time keeps the
+solver's accuracy.
+
+One sampled block that feeds itself through direct-feedthrough blocks (a
+discrete accumulator round a Gain, say) exports with a warning: the fast solver
+and the script both read the block's output from one sample earlier, so the loop
+responds one sample period late. Compare with the fast solver turned off.
 
 Subsystems are flattened first, so a diagram built from these blocks inside
 subsystems still exports.
@@ -466,7 +473,8 @@ the offending blocks:
   sampled block with no rate to run at, and sampled blocks that feed each other
   through direct-feedthrough blocks with no continuous state between them: the
   fast solver closes such a loop one sample period late, so there is no correct
-  compiled run to reproduce
+  compiled run to reproduce. A sampled Integrator set to `RK4` that feeds itself
+  is refused for the same reason
 - a `TransportDelay` with a delay of zero or less, or under the fixed-step
   `Euler` / `RK4` settings (both run on the interpreter), and
   `VariableTransportDelay`

@@ -35,7 +35,9 @@ value held at every output time.
 A constant TransportDelay follows the compiled path's method of steps
 (``src/diablos/core/engine/compiled_delays.py``): inside ``evaluate`` it is a read of
 recorded history, ``simulate`` also stops at every ``k * tau``, and after each
-segment ``_record_segment`` stores the delayed inputs as a cubic spline.
+segment ``_record_segment`` stores the delayed inputs as a cubic spline. The
+spline is split where an Abs or Saturation has a corner, which the compiled path
+gets from its located events.
 
 Discontinuities follow the compiled path's zero-crossing events
 (``src/diablos/core/engine/zero_crossing.py``): a Step edge or Ramp start is a time event
@@ -537,6 +539,7 @@ class PythonCodeGenerator:
         self._sampled: List[_Block] = []
         self._delays: List[_Block] = []
         self._delay_rows: List[Tuple[_Block, str, str]] = []  # (block, tau, initial)
+        self._corners: List[Tuple[_Block, str]] = []  # (Abs/Saturation block, input level)
         self._dstate_init: Dict[str, str] = {}
         self._sampled_src: List[str] = []
         # Discontinuities the compiled path turns into zero-crossing events
@@ -887,6 +890,10 @@ class PythonCodeGenerator:
         containing a strictly proper block, which has an exact solution (its
         output at ``k`` depends on its state only), that changes the closed-loop
         poles; a cycle of feedthrough blocks only has no delay to break it.
+
+        A single block that feeds itself is late in the same way. It is refused
+        for an RK4 Integrator. The other blocks exported before cycles were
+        examined, so they still do, with a warning.
         """
         names = {b.name for b in sampled}
         consumers: Dict[str, set] = {b.name: set() for b in self._blocks}
@@ -894,6 +901,7 @@ class PythonCodeGenerator:
             for src, _port in ports.values():
                 consumers[src].add(dst)
         preds: Dict[str, set] = {name: set() for name in names}
+        self_fed = set()
         for start in names:
             seen, stack = set(), list(consumers[start])
             while stack:
@@ -901,9 +909,10 @@ class PythonCodeGenerator:
                 if name in seen:
                     continue
                 seen.add(name)
-                if name in names:
-                    if name != start:
-                        preds[name].add(start)
+                if name == start:
+                    self_fed.add(name)
+                elif name in names:
+                    preds[name].add(start)
                 elif not self._is_d0_state(self._by_name[name]) and (
                     not self._by_name[name].is_delay
                 ):
@@ -918,17 +927,30 @@ class PythonCodeGenerator:
                 del preds[b.name]
             for deps in preds.values():
                 deps -= {b.name for b in ready}
-        if preds:
-            # ``preds`` also holds blocks downstream of a cycle; name its members.
-            left = [b.name for b in sampled if b.name in preds]
-            succ = {n: [m for m in left if n in preds[m]] for n in left}
+        # ``preds`` also holds blocks downstream of a cycle; name its members.
+        left = [b.name for b in sampled if b.name in preds]
+        succ = {n: [m for m in left if n in preds[m]] for n in left}
+        cycles = cyclic_components(left, succ)
+        in_cycle = {name for cycle in cycles for name in cycle}
+        alone = [b for b in sampled if b.name in self_fed and b.name not in in_cycle]
+        cycles += [[b.name] for b in alone if self._is_sampled_rk4(b)]
+        if cycles:
             raise CodegenUnsupportedError(
                 [
                     (name, self._by_name[name].raw_fn, self._cycle_reason(cycle))
-                    for cycle in cyclic_components(left, succ)
+                    for cycle in cycles
                     for name in cycle
                 ]
             )
+        for blk in alone:
+            message = (
+                "{}: this sampled block feeds itself with no continuous state in between. The "
+                "fast solver and the exported script both read its output from one sample "
+                "earlier".format(blk.title)
+            )
+            if self._holds_state_only(blk):
+                message += ", so the loop responds one sample period late"
+            self._warn(message + ".")
         return ordered
 
     def _cycle_reason(self, cycle: List[str]) -> str:
@@ -936,12 +958,31 @@ class PythonCodeGenerator:
         reason = "sampled blocks feed each other at the same instant ({}), and ".format(
             ", ".join(cycle)
         )
+        if len(cycle) == 1:
+            reason = "this sampled block feeds itself at the same instant, and "
         if any(self._holds_state_only(self._by_name[name]) for name in cycle):
             return reason + (
                 "the fast solver closes that loop one sample period late, so there is no "
                 "correct compiled run for the script to reproduce"
             )
         return reason + "none of them delays its input, so the loop has no defined update order"
+
+    def _is_sampled_rk4(self, blk: _Block) -> bool:
+        return blk.sampled and blk.fn == "Integrator" and self._integrator_method(blk) == "RK4"
+
+    @property
+    def _is_new_export(self) -> bool:
+        """True for a diagram that was refused before delays and sampled RK4 exported.
+
+        Scripts for every other diagram stay byte-identical, so the two fixes in
+        ``simulate()`` and ``scope_traces()`` that concern sampled blocks in
+        general apply only here; ``tasks/todo.md`` records the rest.
+        """
+        return bool(self._delays) or any(self._is_sampled_rk4(b) for b in self._sampled)
+
+    def _warn(self, message: str) -> None:
+        logger.warning(message)
+        self.warnings.append(message)
 
     @staticmethod
     def _holds_state_only(blk: _Block) -> bool:
@@ -1265,7 +1306,9 @@ class PythonCodeGenerator:
 
     def _emit_abs(self, blk: _Block) -> List[str]:
         # events_abs: the input's zero crossing, a state-dependent event.
-        self._cap_step = self._cap_step or self._input_expr(blk, 0) is not None
+        if self._input_expr(blk, 0) is not None:
+            self._cap_step = True
+            self._corners.append((blk, "0.0"))
         return ["    {} = abs({})".format(blk.var, self._input_or_zero(blk, 0))]
 
     _emit_absblock = _emit_abs
@@ -1274,10 +1317,11 @@ class PythonCodeGenerator:
         lower = self._num_const(blk, "min", blk.params.get("min", -np.inf))
         upper = self._num_const(blk, "max", blk.params.get("max", np.inf))
         # events_saturation: each finite clip level is a state-dependent event.
-        if self._input_expr(blk, 0) is not None and any(
-            np.isfinite(float(blk.params.get(k, d))) for k, d in (("min", -np.inf), ("max", np.inf))
-        ):
-            self._cap_step = True
+        if self._input_expr(blk, 0) is not None:
+            for level, key, default in ((lower, "min", -np.inf), (upper, "max", np.inf)):
+                if np.isfinite(float(blk.params.get(key, default))):
+                    self._cap_step = True
+                    self._corners.append((blk, level))
         return [
             "    {} = np.clip({}, {}, {})".format(
                 blk.var, self._input_or_zero(blk, 0), lower, upper
@@ -1561,6 +1605,36 @@ class PythonCodeGenerator:
             "    return np.asarray(merged)",
         ]
 
+    @staticmethod
+    def _corner_times_source() -> List[str]:
+        """``_corner_times``: the crossings ``events_saturation``/``events_abs`` locate."""
+        return [
+            "def _corner_times(dense, nodes, signals):",
+            '    """Times inside the segment where a signal of _CORNERS reaches its level."""',
+            "    found = []",
+            "    for key, level in _CORNERS:",
+            "        gaps = [np.ravel(np.asarray(s[key], dtype=float)) - level for s in signals]",
+            "        for a, b, left, right in zip(nodes[:-1], nodes[1:], gaps[:-1], gaps[1:]):",
+            "            for i, (ga, gb) in enumerate(zip(*np.broadcast_arrays(left, right))):",
+            "                if ga * gb < 0:",
+            "",
+            "                    def gap(t):",
+            "                        if t in (a, b):",
+            "                            return ga if t == a else gb",
+            "                        value = np.ravel(evaluate(t, dense(t))[1][key])",
+            "                        return float(value[min(i, value.size - 1)]) - level",
+            "",
+            "                    found.append(float(brentq(gap, a, b)))",
+            "                elif (ga == 0) != (gb == 0):",
+            "                    found.append(float(a if ga == 0 else b))",
+            "    cuts, last = [], nodes[0]",
+            "    for t in sorted(found):",
+            '        if t - last > 0.1 * _HISTORY["tol"] and t < nodes[-1]:',
+            "            cuts.append(t)",
+            "            last = t",
+            "    return cuts",
+        ]
+
     def _delay_source(self) -> List[str]:
         """Recorded inputs of the delays, transcribed from ``DelayHistory``."""
         src = [
@@ -1577,9 +1651,17 @@ class PythonCodeGenerator:
                     blk.var, tau, initial, '"{}"'.format(source) if source else "None"
                 )
             )
+        src += ["]", "_HISTORY = {}"]
+        if self._corners:
+            src += [
+                "# (signal, level): crossing the level puts a corner in the output of a",
+                "# Saturation or Abs, which a cubic spline must not run across.",
+                "_CORNERS = [",
+            ]
+            for blk, level in self._corners:
+                src.append('    ("{}", {}),'.format(self._input_expr(blk, 0), level))
+            src += ["]"]
         src += [
-            "]",
-            "_HISTORY = {}",
             "",
             "",
             "def _reset_delays(t_end, dt):",
@@ -1591,6 +1673,22 @@ class PythonCodeGenerator:
             "_reset_delays(T_END, DT)",
             "",
             "",
+            "def _delay_inputs(signals):",
+            '    """The delayed inputs, side by side in one row."""',
+            "    parts = [",
+            "        np.ravel(np.asarray(signals[key] if key else 0.0, dtype=float))",
+            "        for _, _, _, key in _DELAYS",
+            "    ]",
+            '    if _HISTORY["slices"] is None:',
+            "        stops = np.cumsum([p.size for p in parts])",
+            '        _HISTORY["slices"] = [slice(e - p.size, e) for p, e in zip(parts, stops)]',
+            "    return np.concatenate(parts)",
+            "",
+            "",
+        ]
+        if self._corners:
+            src += self._corner_times_source() + ["", ""]
+        src += [
             "def _record_segment(dense):",
             '    """Store the delayed inputs over the segment ``dense`` interpolates."""',
             "    ts = np.asarray(dense.ts, dtype=float)",
@@ -1607,34 +1705,51 @@ class PythonCodeGenerator:
             "    inside = max(1e-9 * (ts[-1] - ts[-2]), 4 * np.spacing(abs(ts[-1])))",
             "    nodes = np.unique(np.concatenate(nodes + [[ts[-1] - inside]]))",
             "    states = np.atleast_2d(dense(nodes))",
-            "    rows = []",
-            "    for j, t in enumerate(nodes):",
-            "        signals = evaluate(float(t), states[:, j])[1]",
-            "        parts = [",
-            "            np.ravel(np.asarray(signals[key] if key else 0.0, dtype=float))",
-            "            for _, _, _, key in _DELAYS",
-            "        ]",
-            '        if _HISTORY["slices"] is None:',
-            "            stops = np.cumsum([p.size for p in parts])",
-            '            _HISTORY["slices"] = [slice(e - p.size, e) for p, e in zip(parts, stops)]',
-            "        rows.append(np.concatenate(parts))",
-            '    _HISTORY["segments"].append(',
-            "        rows[0] if len(rows) < 2 else CubicSpline(nodes, np.asarray(rows), axis=0)",
-            "    )",
+            "    signals = [evaluate(float(t), states[:, j])[1] for j, t in enumerate(nodes)]",
+            "    rows = [_delay_inputs(s) for s in signals]",
+            "    start = float(ts[0])",
         ]
         if self._segments_at_switches:
             src += [
-                "    start = float(ts[0])",
                 "    # Exactly tau after a source switches, the delay still gives the value",
                 "    # before the jump (DiaBloS restarts its solver 1e-11 of the run later).",
                 '    if any(abs(start - t) <= _HISTORY["tol"] for t in SWITCH_TIMES):',
                 '        start += 1e-2 * _HISTORY["tol"]',
-                '    _HISTORY["starts"].append(start)',
+            ]
+        if self._corners:
+            src += [
+                "    # One spline per smooth piece. Nodes next to a corner are dropped: spacing",
+                "    # far below dt would amplify rounding.",
+                "    cuts = _corner_times(dense, nodes, signals)",
+                '    near = 1e-3 * _HISTORY["dt"]',
+                "    known = {",
+                "        t: row",
+                "        for t, row in zip(nodes.tolist(), rows)",
+                "        if t in (nodes[0], nodes[-1]) or all(abs(t - c) > near for c in cuts)",
+                "    }",
+                "    for c in cuts:",
+                "        known[c] = _delay_inputs(evaluate(c, dense(c))[1])",
+                "    knots = sorted(known)",
+                "    bounds = [0] + [knots.index(c) for c in cuts] + [len(knots) - 1]",
+                "    for lo, hi in zip(bounds[:-1], bounds[1:]):",
+                "        piece = knots[lo : hi + 1]",
+                "        values = [known[t] for t in piece]",
+                '        _HISTORY["starts"].append(start if lo == 0 else piece[0])',
+                '        _HISTORY["ends"].append(piece[-1])',
+                '        _HISTORY["segments"].append(',
+                "            values[0] if len(piece) < 2 else CubicSpline(piece, np.asarray(values), axis=0)",
+                "        )",
+                '    _HISTORY["ends"][-1] = float(ts[-1])',
             ]
         else:
-            src += ['    _HISTORY["starts"].append(float(ts[0]))']
+            src += [
+                '    _HISTORY["starts"].append(start)',
+                '    _HISTORY["ends"].append(float(ts[-1]))',
+                '    _HISTORY["segments"].append(',
+                "        rows[0] if len(rows) < 2 else CubicSpline(nodes, np.asarray(rows), axis=0)",
+                "    )",
+            ]
         src += [
-            '    _HISTORY["ends"].append(float(ts[-1]))',
             '    _HISTORY["last"] = (None, None)',
             "",
             "",
@@ -1759,8 +1874,7 @@ class PythonCodeGenerator:
             "time every four samples; use FWD_EULER or TUSTIN to integrate over elapsed "
             "time.".format(blk.title)
         )
-        logger.warning(message)
-        self.warnings.append(message)
+        self._warn(message)
         v = blk.var
         return [
             '    s = _DSTATE["{}"]'.format(v),
@@ -1934,6 +2048,8 @@ class PythonCodeGenerator:
         add("from scipy.integrate import solve_ivp")
         if self._delays:
             add("from scipy.interpolate import CubicSpline")
+            if self._corners:
+                add("from scipy.optimize import brentq")
         add("")
         add("")
         add("# ==========================================================================")
@@ -2322,8 +2438,27 @@ class PythonCodeGenerator:
                 src += ["        xk = xk + h * np.asarray(rhs(tk, xk), dtype=float)"]
             src += ["        hist[:, k] = xk", "    return hist"]
             return src
+        next_start = ["        t_start = seg_end"]
+        if self._delays and self._segments_at_switches:
+            next_start = [
+                "        # k*tau can round to just below a source's switching time. Start the next",
+                "        # segment on the switch, so that its first point sees the new value.",
+                "        edges = [t for t in SWITCH_TIMES if abs(t - seg_end) <= tol and t <= t_end]",
+                "        t_start = max([seg_end] + edges)",
+                "        while idx < n and t_grid[idx] <= t_start:",
+                "            x_hist[:, idx] = x",
+                "            idx += 1",
+            ]
         src += [
             "    for t_hit in list(instants) + [None]:",
+            *(
+                [
+                    "        if idx >= n:",
+                    "            break  # t_end is off the output grid: nothing left to fill",
+                ]
+                if self._is_new_export
+                else []
+            ),
             "        at_instant = t_hit is not None",
             "        seg_end = min(t_end, t_hit) if at_instant else t_end",
             '        hi = int(np.searchsorted(t_grid, seg_end, side="right"))',
@@ -2351,7 +2486,7 @@ class PythonCodeGenerator:
             "            break",
             "        x = sol.y[:, -1].copy()",
             *(["        sample_hook(seg_end, x, tol)"] if self._sampled else []),
-            "        t_start = seg_end",
+            *next_start,
             "        if seg_end >= t_end:",
             "            break",
             "    return t_grid, x_hist[: X0.size]" if self._delays else "    return t_grid, x_hist",
@@ -2502,11 +2637,11 @@ class PythonCodeGenerator:
             '                for key in spec["sources"]',
             "            ]",
         ]
-        if self._delays:
+        if self._is_new_export:
             src += [
                 "            row = {}".format(row),
                 "            if buf and row.size != buf[0].size:",
-                "                # A delayed vector starts as its scalar initial value: keep the",
+                "                # A delayed or integrated vector can start as a scalar: keep the",
                 "                # first width, padding or truncating, as the DiaBloS Scope does.",
                 "                n = min(row.size, buf[0].size)",
                 "                row = np.concatenate([row[:n], np.zeros(buf[0].size - n)])",
