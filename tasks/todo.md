@@ -40,23 +40,26 @@ checkable (2026-10-02 pass noted per item).
   Python export of sampled blocks done (2026-10-12): the script stops at every
   instant and runs the transcribed difference equations; matches the compiled
   run exactly on S1a and the staircase. A sampled RK4 Integrator exports since
-  2026-12-25 (one stage per sample, as the block runs). Still refused: a cycle
-  of sampled blocks through feedthrough blocks, because the compiled run of
-  one is wrong (next item).
-- [ ] **Compiled path closes purely sampled loops one period late** (found
-  2026-12-25). `make_sample_hook` evaluates the diagram with every holder still
-  showing its previous output, so a strictly proper sampled block in a loop
-  without a continuous state reads feedback from the instant before. For
-  `G(z) = 1/(z - 0.5)` under unit feedback the exact `y[k+1] = 1 - 0.5 y[k]`
-  gives 0, 1, 0.5, 0.75 (the interpreter agrees); the fast solver gives 0, 1,
-  1.5, 0.75. A single block looping back on itself is affected too. That case
-  exports with the same late feedback and a warning, because it exported before
-  cycles were examined; a sampled RK4 Integrator, new to the exporter, is
-  refused. Likely fix: publish the strictly proper
-  outputs (`C x`, a rated Integrator's held state) before any update at the
-  instant. Then lift the refusal in `PythonCodeGenerator._sample_update_order`
-  (`TestSampledCycleRefusal` in `tests/unit/test_python_codegen.py` fails when
-  the solver is fixed).
+  2026-12-25 (one stage per sample, as the block runs), and so does a loop of
+  sampled blocks with a strictly proper one in it.
+  Inherited rates inside a Subsystem done (2026-12-25): the check that picks
+  the engine reads the flattened blocks, where inherited rates are resolved;
+  tests in `tests/regression/test_subsystem_inherited_rates.py`. Digital loops
+  through a D = 0 block no longer gain a sample of delay (same file).
+  Open, needs a decision: one sampled block that feeds itself without a delay
+  (`z = r - k*z` through a ZOH) compiles, flat or nested, and gives
+  `z[k] = r[k] - k*z[k-1]`; the interpreter computes the same sequence but its
+  consumers receive it one sample later. Either align the interpreter or
+  refuse the loop, as is done for two or more sampled blocks.
+  Found 2026-12-25 and still open: (1) on the interpreter a clocked
+  NetworkChannel in a feedback loop with a ZOH delivers one sample late. The
+  channel is not a memory block, so the ZOH breaks the loop with its previous
+  sample, and that is what the channel queues.
+  With 0.1 s delay and period, `y[k+1] = 0.5 (1 - y[k])` comes out as
+  0, 0, .5, .5, .25, .25; the compiled path gives 0, .5, .25, .375. (2) The
+  handlers in `replay_handlers.py` read raw `block.params`, so a FieldProbe
+  whose `position` is a workspace variable fails in the replay, and the run is
+  done again on the interpreter. They should read `runtime_params(block)`.
 - [ ] **A sampled Integrator set to RK4 integrates at a quarter of the rate**
   (found 2026-12-25). Both solvers call it once per sample with `dtime = Ts`
   and it needs four calls per step, so a unit input reaches 0.3 at t = 1.2 with
@@ -71,6 +74,21 @@ checkable (2026-10-02 pass noted per item).
   RK4 Integrator (`PythonCodeGenerator._is_new_export`); the older scripts were
   to stay byte-identical. Decide whether to change them, then drop that
   property.
+- [ ] **Two transport delays in series distort the first one's own start**
+  (found 2026-12-25, in `compiled_delays`). The first delay jumps from
+  `initial_value` to its input at `t = tau`, and the second records its input as
+  one spline whose first node still holds the old value. `Constant 1` through
+  delays of 0.1 and 0.3 s is off by up to 1.4e-2 with LSODA at dt = 0.05. The
+  exported script repeats it, and the export warning covers jumps of Step and
+  sampled blocks only.
+- [ ] **An exported delay script can stop at a source edge next to a stop**
+  (found 2026-12-25): a Step or Ramp edge 0.99e-9 to 1e-9 of the run length after
+  a multiple of a delay raises "delay history read ..., not integrated yet". The
+  app runs it.
+- [ ] **A relay that drives its own input without a state in between** has no
+  consistent mode when the feedback is wider than its band. The fast solver keeps
+  the last mode it tried, or fails to converge; it gives no diagnostic
+  (found 2026-12-25).
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:
@@ -173,8 +191,8 @@ branches (see git log). Still open, both architectural:
   - **Publish to PyPI** from the tagged release flow (needs a PyPI project and
     a trusted-publisher token); README/python-api docs install from git until
     then.
-  - Drop the legacy `lib/icons/*.png` lookup in `core/simulation/menu_block.py`
-    (no such files are tracked) once nothing calls it.
+  - Done 2026-11-23 with stage 3b (`576b74f`): the legacy `lib/icons/*.png`
+    lookup is gone from `core/simulation/menu_block.py`.
 - [x] **Experiments: disk-backed traces and resumable runs.** Streaming
   statistics, `keep_traces` and process-pool `workers` are done (2026-10-29,
   `src/diablos/core/analysis/streaming.py`, `parallel.py`). Disk-backed traces are done

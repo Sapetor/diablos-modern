@@ -384,7 +384,8 @@ evaluates the rest of the diagram, so a feedback loop through the block is
 closed directly. The default `True` is always correct; a loop through such a
 block is then solved as an algebraic loop at every evaluation, which is
 slower. If a block says `False` and the kernel's output changes with its input,
-the run stops with an error that names the block.
+the compiled result is dropped: the interpreter runs the diagram with
+`execute()`, and the fallback reason names the block.
 
 Rules for the kernel, besides the ones above:
 

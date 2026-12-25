@@ -26,8 +26,11 @@ sample.
 import copy
 
 import numpy as np
+from scipy import signal
 
+from diablos.blocks.input_helpers import SAMPLE_TIME_EPS
 from diablos.core.engine.block_names import canonical_fn
+from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.compiler_kernels import kernel
 from diablos.core.user_blocks import is_user_block
 
@@ -69,6 +72,31 @@ def is_sampled_block(block) -> bool:
     return fn in RATED_FNS and sample_rate(block) > 0
 
 
+def is_strictly_proper(block) -> bool:
+    """True when a sampled block's output y[k] does not depend on u[k].
+
+    Such a block (D = 0, an Integrator, which holds its pre-advance state, or a
+    NetworkChannel whose packets all take a positive time) has its output ready
+    at the sample instant before any input is read. The discretization of a
+    rated TranFn/StateSpace is a zero-order hold, which keeps the continuous D.
+    """
+    fn = canonical_fn(block.block_fn)
+    params = runtime_params(block)
+    if fn == "Integrator":
+        return True
+    if fn == "Networkchannel":
+        # The block swaps an inverted window, so the shorter delay counts.
+        delays = float(params.get("min_delay", 0.0)), float(params.get("max_delay", 0.1))
+        return min(delays) > SAMPLE_TIME_EPS
+    if fn in ("Discretetranfn", "TransferFcn"):
+        D = signal.tf2ss(params["numerator"], params["denominator"])[3]
+    elif fn in ("Discretestatespace", "StateSpace"):
+        D = np.asarray(params["D"], dtype=float)
+    else:
+        return False
+    return not np.any(D)
+
+
 def _signal_key(b_name, port):
     return b_name if port == 0 else f"{b_name}_out{port}"
 
@@ -90,12 +118,16 @@ def build_sampled(ctx):
         input_sources=list(ctx.input_sources),
         template=template,
         params=None,
+        blank=None,
+        strictly_proper=is_strictly_proper(block),
         reset=reset_sampled,
     )
     reset_sampled(holder)
 
     def exec_sampled(t, y, dy_vec, signals, _holder=holder):
         outs = _holder["mode"]
+        if outs is None:  # not sampled yet: zeros, of the output's width once known
+            outs = _holder["blank"]
         if outs is None:
             signals[b_name] = 0.0
             return
@@ -132,6 +164,53 @@ def is_sampled(holder):
     return holder.get("kind") == "sampled"
 
 
+def _rearm(params, t):
+    """Make the block's own schedule due at ``t``: every call from the runner
+    is a sample instant."""
+    if not params.get("_init_start_", True) and "_next_sample_time_" in params:
+        params["_next_sample_time_"] = min(float(params["_next_sample_time_"]), float(t))
+
+
+def _latch(holder, out):
+    holder["mode"] = {
+        port: np.array(value, dtype=float, copy=True)
+        for port, value in out.items()
+        if isinstance(port, int)
+    }
+
+
+def _peek(holder, t, inputs):
+    """The block's checked ``output_only`` result: y[k] before the state advances."""
+    block = holder["block"]
+    params = holder["params"]
+    if canonical_fn(block.block_fn) in STOCHASTIC_FNS:
+        # These ignore ``output_only``: the call would draw a random number and
+        # queue a packet, so it runs on a copy.
+        params = copy.deepcopy(params)
+    return _checked(
+        block,
+        t,
+        block.block_instance.execute(
+            time=t,
+            inputs=inputs,
+            params=params,
+            output_only=True,
+            next_add_in_memory=False,
+            dtime=holder["ts"],
+        ),
+    )
+
+
+def publish_output(holder, t):
+    """Latch a strictly proper block's y[k], formed from its state alone.
+
+    The state advances later in the same instant, in :func:`sample_update`,
+    which latches the same value again.
+    """
+    _rearm(holder["params"], t)
+    _latch(holder, _peek(holder, t, {}))
+
+
 def sample_update(holder, t, signals):
     """Take one sample at ``t``: run the block on ``signals``, latch its outputs.
 
@@ -145,36 +224,19 @@ def sample_update(holder, t, signals):
         if key is not None
     }
     params = holder["params"]
-    # The runner owns the schedule: every call here is a sample instant.
-    if not params.get("_init_start_", True) and "_next_sample_time_" in params:
-        params["_next_sample_time_"] = min(float(params["_next_sample_time_"]), float(t))
+    _rearm(params, t)
     instance = block.block_instance
     held = None
     if getattr(instance, "output_is_post_update", False):
         # An Integrator returns its advanced state; the interpreter holds the
         # output_only value taken before the advance (stamp_held_outputs).
-        held = _checked(
-            block,
-            t,
-            instance.execute(
-                time=t,
-                inputs=inputs,
-                params=params,
-                output_only=True,
-                next_add_in_memory=False,
-                dtime=holder["ts"],
-            ),
-        )
+        held = _peek(holder, t, inputs)
     out = _checked(block, t, instance.execute(time=t, inputs=inputs, params=params))
     if "mem" in params and canonical_fn(block.block_fn) == "Integrator":
         # SimulationEngine.sync_integrator_output: the next output_only call
         # reports a copy of the advanced state.
         params["output"] = np.array(params["mem"], copy=True)
-    holder["mode"] = {
-        port: np.array(value, dtype=float, copy=True)
-        for port, value in (held or out).items()
-        if isinstance(port, int)
-    }
+    _latch(holder, held or out)
 
 
 def _checked(block, t, out):

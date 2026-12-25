@@ -310,16 +310,17 @@ def events_hysteresis(ctx):
         _latch["mode"] = low_val if _latch["mode"] == high_val else high_val
 
     def _seed(t, y, signals, _latch=latch):
-        # Reconcile the latch with the actual initial input, so a diagram that
+        # Reconcile the latch with its actual input: at t0, so a diagram that
         # starts already past a threshold does not spend its first segment in
-        # the wrong mode (the interpreter self-corrects on its first step).
+        # the wrong mode (the interpreter self-corrects on its first step), and
+        # wherever the input jumps, since a jump has no crossing to locate.
         u = signal_scalar(signals, src)
         if u >= upper:
             _latch["mode"] = high_val
         elif u <= lower:
             _latch["mode"] = low_val
 
-    def _follow_jump(t, y, signals, switched, _latch=latch):
+    def _follow_jump(t, y, signals, switched=False, _latch=latch):
         if switched and upper <= lower:
             # Without a band the input is still at the threshold, on a side
             # that depends on rounding.

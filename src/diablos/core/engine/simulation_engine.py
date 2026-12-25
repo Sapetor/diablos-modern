@@ -11,7 +11,7 @@ from diablos.core.simulation.block import DBlock
 from diablos.core.simulation.connection import DLine
 from diablos.core.i18n import tr
 from diablos.core.workspace import Workspace
-from diablos.core.engine.system_compiler import SystemCompiler
+from diablos.core.engine.system_compiler import SystemCompiler, sampled_cycle
 from diablos.core.engine.flattener import Flattener
 from diablos.core.engine.solver_diagnostics import build_diagnostics, format_diagnostics_for_log
 from diablos.core.engine.zero_crossing import DEFAULT_MAX_EVENTS
@@ -149,6 +149,9 @@ class SimulationEngine:
         self.compile_cache_hits: int = 0
         self.compile_cache_misses: int = 0
         self.last_solver_diagnostics: Dict[str, Any] = {}
+        # Why a compiled run failed and was done again by the interpreter (DSim
+        # sets it, and clears it when a run starts).
+        self.compiled_run_failure: Optional[str] = None
 
         # Active execution lists (may differ from model if flattened)
         self.active_blocks_list = []
@@ -1476,16 +1479,29 @@ class SimulationEngine:
                 "cannot locate its state reset, so the interpreter runs"
             )
             return False
+        # The wiring is known only for the flattened blocks (and unresolved
+        # parameters would have failed initialization).
+        if self.compiler.last_has_discrete and blocks is self.active_blocks_list:
+            loop = sampled_cycle(blocks, self.active_line_list)
+            if loop:
+                first = next(b for b in blocks if b.name == loop[0])
+                self.compiler.last_incompatibility = (
+                    f"{first.name} ({first.block_fn}): sampled blocks feed each other "
+                    f"without a delay: {', '.join(loop)}"
+                )
+                return False
         return True
 
     def get_compile_fallback_reason(self) -> Optional[str]:
-        """Why the last compilability check sent the run to the interpreter.
+        """Why the last run went to the interpreter.
 
-        ``None`` when the diagram compiles (or nothing has been checked yet).
-        The string names the offending block, e.g.
-        ``"zeroorderhold3 (ZeroOrderHold): it has a discrete sample time"``.
+        Either the compilability check refused the diagram, and the string
+        names the offending block, e.g.
+        ``"zeroorderhold3 (ZeroOrderHold): it has a discrete sample time"``, or
+        the compiled run failed and the string is its error. ``None`` when the
+        diagram compiles and ran (or nothing has been checked yet).
         """
-        return getattr(self.compiler, "last_incompatibility", None)
+        return getattr(self.compiler, "last_incompatibility", None) or self.compiled_run_failure
 
     def clear_compile_cache(self) -> None:
         """Drop the cached compiled RHS, state map, and replay executors."""

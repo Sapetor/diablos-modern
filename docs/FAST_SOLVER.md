@@ -140,9 +140,11 @@ def events_myblock(ctx):
 the compiled RHS; the runner never learns about individual block types. An
 `EventSpec` may also carry `on_event` (a discrete update applied at the root --
 this is how the relay latch flips), `on_start` (reconcile a mode with the
-initial condition), `on_jump` (derive the mode again where a signal has jumped,
-see [Relays at a jump](#relays-at-a-jump)), `direction`, `monotonic`, and `state_reset` (the update
-writes the ODE state, see [State resets](#state-resets)).
+initial condition), `on_jump` (derive the mode again wherever a signal has
+jumped, see [Relays at a jump](#relays-at-a-jump)), `direction`, `monotonic`, and
+`state_reset` (the update writes the ODE state, see [State resets](#state-resets)).
+A block that holds a latch needs `on_jump`, because a jump over its threshold
+has no root to locate.
 
 ### The restart algorithm
 

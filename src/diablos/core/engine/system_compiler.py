@@ -22,9 +22,11 @@ from diablos.core.engine.compiler_kernels.discrete import (
     STOCHASTIC_FNS,
     build_sampled,
     is_sampled_block,
+    is_strictly_proper,
     sample_rate,
 )
 from diablos.core.engine.block_params import runtime_params
+from diablos.core.engine.topo import cyclic_components
 from diablos.core.engine.user_states import (
     is_strictly_proper_user_block,
     is_user_dblock,
@@ -398,19 +400,22 @@ def _execution_groups(sorted_order, block_matrices, input_map=None):
     return sources, middle, d0_state_blocks
 
 
-def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
-    """Order in which sampled blocks update at a shared sample instant.
+def _sampled_feeders(sampled_blocks, blocks, input_map, block_matrices):
+    """``name -> {sampled blocks whose fresh sample it reads at an instant}``.
 
     A sampled block must update after every sampled block that feeds it
     through a path of direct-feedthrough blocks (ZOH -> Gain -> DiscreteTF), so
     it latches its feeder's *fresh* sample. The engine's hierarchy cannot say
     this: it places memory blocks early on purpose. A path through a strictly
     proper state block (Integrator, strictly proper TF) or another sampled
-    block carries no instantaneous dependency and is not followed. Kahn,
-    stable in ``sampled_blocks`` order; a cycle keeps that order.
+    block carries no instantaneous dependency and is not followed. Neither
+    does a path out of a strictly proper *sampled* block: its output is
+    latched before any block updates (``compiled_runner.make_sample_hook``),
+    so a digital loop through a discrete plant with D = 0 has an order.
     """
     by_name = {b.name: b for b in blocks}
     sampled_names = {b.name for b in sampled_blocks}
+    feeders = {b.name for b in sampled_blocks if not is_strictly_proper(b)}
     consumers = {b.name: set() for b in blocks}
     for dst, ports in input_map.items():
         for src, _port in ports.values():
@@ -424,7 +429,7 @@ def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
         return not _is_d0_state_block(b, canonical_fn(b.block_fn), block_matrices)
 
     preds = {name: set() for name in sampled_names}
-    for start in sampled_names:
+    for start in feeders:
         seen, stack = set(), list(consumers[start])
         while stack:
             name = stack.pop()
@@ -436,7 +441,18 @@ def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
                     preds[name].add(start)
             elif passes_through(name):
                 stack.extend(consumers.get(name, ()))
-    ordered, remaining = [], dict(preds)
+    return preds
+
+
+def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
+    """Order in which sampled blocks update at a shared sample instant.
+
+    Feeders first (see :func:`_sampled_feeders`): Kahn, stable in
+    ``sampled_blocks`` order. A cycle keeps that order, but
+    :func:`sampled_cycle` keeps such a diagram off the compiled path.
+    """
+    ordered = []
+    remaining = _sampled_feeders(sampled_blocks, blocks, input_map, block_matrices)
     while True:
         ready = [b for b in sampled_blocks if b.name in remaining and not remaining[b.name]]
         if not ready:
@@ -448,6 +464,45 @@ def _sample_update_order(sampled_blocks, blocks, input_map, block_matrices):
             deps -= {b.name for b in ready}
     ordered.extend(b for b in sampled_blocks if b.name in remaining)
     return ordered
+
+
+def sampled_cycle(blocks, lines):
+    """Names of sampled blocks that feed each other with no delay, or ``[]``.
+
+    Such a loop has no update order: the result would depend on which block
+    happens to be listed first, hence on how the diagram is grouped into
+    Subsystems. ``blocks`` are the flattened blocks, parameters resolved. A
+    single sampled block feeding itself has only one order and is not reported.
+    """
+    sampled = [b for b in blocks if is_sampled_block(b)]
+    if len(sampled) < 2:
+        return []
+    matrices = {}
+    for block in blocks:
+        fn = canonical_fn(block.block_fn)
+        if fn in ("TransferFcn", "StateSpace") and not is_sampled_block(block):
+            matrices[block.name] = STATE_ALLOCATORS[fn](block, runtime_params(block))[2]
+    feeders = _sampled_feeders(sampled, blocks, _build_input_map(blocks, lines), matrices)
+    loops = cyclic_components([b.name for b in sampled], feeders)
+    return loops[0] if loops else []
+
+
+def _upstream_names(name, sources, d0_names, input_map):
+    """Blocks whose executors must run for ``name``'s inputs to be current.
+
+    Walks the wiring backwards; a source (which includes sampled blocks and
+    delays) is where a path starts, and a D=0 state block's output is
+    pre-populated from the ODE state, so neither is followed further.
+    """
+    upstream, stack = set(), [src for src, _port in input_map.get(name, {}).values()]
+    while stack:
+        src = stack.pop()
+        if src in upstream or src in d0_names:
+            continue
+        upstream.add(src)
+        if src not in sources:
+            stack.extend(s for s, _port in input_map.get(src, {}).values())
+    return upstream
 
 
 def _state_output_preloads(state_map, block_matrices, d0_names):
@@ -499,7 +554,9 @@ def _strictly_proper_user_executor(block, executor):
     return exec_checked
 
 
-def _make_model_func(execution_sequence, n_sources: int, state_output_preloads, user_preloads=()):
+def _make_model_func(
+    execution_sequence, n_sources: int, state_output_preloads, user_preloads=(), unit_names=()
+):
     """Build the ODE right-hand side ``f(t, y) -> dy`` over the compiled executors.
 
     ``execution_sequence`` is sources-first, so it is split at ``n_sources``:
@@ -510,15 +567,16 @@ def _make_model_func(execution_sequence, n_sources: int, state_output_preloads, 
     it writes then, from missing inputs, are overwritten when it runs again at
     the end of the sequence. The richer ``evaluate`` is exposed as an
     attribute so the ``compile_system`` return contract stays unchanged.
+
+    ``unit_names`` holds the set of block names behind each entry of
+    ``execution_sequence``; ``evaluate_only(t, y, names)`` uses it to run just
+    the executors of ``names`` and return the signals.
     """
 
-    def _evaluate(t, y, input_overrides=None):
-        """Run the compiled diagram once; return (dy_vec, signals)."""
+    def _preload(t, y, dy_vec):
+        """D=0 state-block outputs, set first so feedback loops resolve; their
+        output C*x is exact because D*u = 0."""
         signals = {}
-        dy_vec = np.zeros_like(y)
-
-        # Pre-populate D=0 state-block outputs so feedback loops resolve;
-        # their output C*x is exact because D*u = 0.
         for b_name, start, size, C_mat in state_output_preloads:
             if C_mat is not None:
                 x = y[start : start + size].reshape(-1, 1)
@@ -528,7 +586,20 @@ def _make_model_func(execution_sequence, n_sources: int, state_output_preloads, 
                 signals[b_name] = y[start] if size == 1 else y[start : start + size]
         for exec_fn in user_preloads:
             exec_fn(t, y, dy_vec, signals)
+        return signals
 
+    def _evaluate_only(t, y, names):
+        dy_vec = np.zeros_like(y)
+        signals = _preload(t, y, dy_vec)
+        for exec_fn, members in zip(execution_sequence, unit_names):
+            if not members.isdisjoint(names):
+                exec_fn(t, y, dy_vec, signals)
+        return signals
+
+    def _evaluate(t, y, input_overrides=None):
+        """Run the compiled diagram once; return (dy_vec, signals)."""
+        dy_vec = np.zeros_like(y)
+        signals = _preload(t, y, dy_vec)
         for exec_fn in execution_sequence[:n_sources]:
             exec_fn(t, y, dy_vec, signals)
         if input_overrides:
@@ -541,6 +612,7 @@ def _make_model_func(execution_sequence, n_sources: int, state_output_preloads, 
         return _evaluate(t, y)[0]
 
     model_func.evaluate = _evaluate
+    model_func.evaluate_only = _evaluate_only
     return model_func
 
 
@@ -1046,7 +1118,12 @@ class SystemCompiler:
             state_map, block_matrices, {b.name for b in d0_state_blocks if not is_user_dblock(b)}
         )
         user_preloads = [executors[b.name] for b in d0_state_blocks if is_user_dblock(b)]
-        model_func = _make_model_func(execution_sequence, len(sources), preloads, user_preloads)
+        unit_names = [{b.name} for b in sources]
+        unit_names += [{b.name for b in u} if isinstance(u, list) else {u.name} for u in units]
+        unit_names += [{b.name} for b in d0_state_blocks]
+        model_func = _make_model_func(
+            execution_sequence, len(sources), preloads, user_preloads, unit_names
+        )
         model_func.source_names = [b.name for b in sources]
         model_func.state_map = state_map
         model_func.loops = loops
@@ -1067,6 +1144,11 @@ class SystemCompiler:
             self._mode_registry[b.name]
             for b in _sample_update_order(sampled, sorted_order, input_map, block_matrices)
         ]
+        d0_names = {b.name for b in d0_state_blocks}
+        for block in sampled:
+            self._mode_registry[block.name]["upstream"] = _upstream_names(
+                block.name, set(model_func.source_names), d0_names, input_map
+            )
         if model_func.event_specs:
             logger.debug(
                 "Compiled %d zero-crossing event(s): %s",

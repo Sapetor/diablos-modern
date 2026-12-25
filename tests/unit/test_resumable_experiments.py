@@ -1066,11 +1066,13 @@ def test_public_api(diagram, product, tmp_path, monkeypatch):
         assert "CheckpointError" in module.__all__ and module.CheckpointError is CheckpointError
 
     real = parallel.simulate_and_reduce
-    calls = []
+    calls, saved = [], []
 
     def stop_at_third(*a, **k):
         calls.append(1)
         if len(calls) == 3:
+            # Before the interrupt, which saves whatever the interval is.
+            saved.append(_next_index(ck))
             raise KeyboardInterrupt
         return real(*a, **k)
 
@@ -1088,6 +1090,7 @@ def test_public_api(diagram, product, tmp_path, monkeypatch):
         calls.clear()
         with pytest.raises(KeyboardInterrupt):
             call(checkpoint_dir=str(ck), checkpoint_every=1)
+        assert saved.pop() == 2
         assert _next_index(ck) == 2
         got = call(checkpoint_dir=str(ck), checkpoint_every=1)
         assert len(calls) == 3 + n - 2

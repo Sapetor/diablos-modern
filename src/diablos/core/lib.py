@@ -600,6 +600,7 @@ class DSim:
         self.line_list = self.model.line_list
         self.connections_list = self.line_list  # Keep alias in sync
         self.diagram_changed_since_run = True
+        self.engine.compiled_run_failure = None
 
         # Reset UI state
         self.ss_count = 0
@@ -819,6 +820,7 @@ class DSim:
 
             self.execution_stop = False  # Prevent execution from stopping before executing in error
             self.error_msg = ""  # Clear any previous error message
+            self.engine.compiled_run_failure = None  # it described the previous run
             self.time_step = (
                 0  # First iteration of the time which will be incrementing self.sim_dt seconds
             )
@@ -952,6 +954,54 @@ class DSim:
 
         return True
 
+    def _is_compilable(self, root_blocks) -> bool:
+        """Whether the fast solver accepts the diagram, judged on its flattened blocks.
+
+        The engine resolves inherited sample times on its flattened list
+        (``SimulationEngine.propagate_sample_times``). Blocks inside a
+        Subsystem are cloned for that list and the originals never receive a
+        rate, so checking ``root_blocks`` would report an inherited rate as
+        unresolved. ``root_blocks`` is used only before the engine has been
+        initialized.
+        """
+        return self.engine.check_compilability(self.engine.active_blocks_list or root_blocks)
+
+    def _restart_on_interpreter(self) -> bool:
+        """Take a failed compiled run back to t = 0 so the interpreter can do it.
+
+        The compiled run may have failed in its replay, after overwriting the
+        Scope histories and advancing block state, so continuing from the
+        first initialization would drop the t = 0 sample. The engine is
+        initialized again, as for a new run.
+
+        The outcome is now the interpreter's: a leftover ``error_msg`` would
+        report a run that completes as failed. The reason moves to
+        ``engine.compiled_run_failure``, where
+        ``SimulationEngine.get_compile_fallback_reason`` finds it.
+
+        Returns False, with ``error_msg`` set, if the initialization fails.
+        """
+        engine = self.engine
+        reason = (
+            engine.error_msg or engine.last_solver_diagnostics.get("message") or "solver failure"
+        )
+        logger.warning("Compiled run failed (%s); continuing with the interpreter.", reason)
+        engine.compiled_run_failure = reason
+        self.error_msg = ""
+        self.time_step = 0
+        self._timeline_list = [self.time_step]
+        self.timeline = np.array([self.time_step])
+        engine.reset_memblocks()
+        if not engine.initialize_execution(*self.get_root_context()):
+            self.execution_failed(engine.error_msg or "Engine init failed")
+            return False
+        engine.reset_execution_data()
+        engine.identify_memory_blocks()
+        self.rk45_len = engine.count_rk45_integrators()
+        self.rk_counter = 1  # as after execution_init: the t = 0 pass is done
+        self.execution_initialized = True
+        return True
+
     def execution_batch(self, progress_cb=None, cancel_cb=None, defer_plots=False) -> None:
         """Run the entire simulation as fast as possible.
 
@@ -975,13 +1025,14 @@ class DSim:
         # records none) never surfaces a stale compiled-solver summary.
         self.engine.last_solver_diagnostics = {}
         self.engine.compiled_run_rejected = False
+        self.engine.compiled_run_failure = None
         # FAST SOLVER CHECK
         # Check if fast solver is enabled (default True if attr missing)
         use_fast = getattr(self, "use_fast_solver", True)
 
         _tb1 = time.time()
         root_blocks, root_lines = self.get_root_context()
-        compilable = self.engine.check_compilability(root_blocks) if use_fast else False
+        compilable = self._is_compilable(root_blocks) if use_fast else False
         logger.debug(f"[TIMING] check_compilability: {time.time() - _tb1:.3f}s")
 
         if use_fast and compilable:
@@ -1034,6 +1085,8 @@ class DSim:
                     logger.warning(f"Failed to record run history: {e}")
 
                 return
+            if not self._restart_on_interpreter():
+                return
 
         logger.info("System not fully compilable. Using Interpreter Mode.")
         self.last_solver_type = "Standard (Interpreter)"
@@ -1082,6 +1135,7 @@ class DSim:
             # As in execution_init: the interpreter path records no
             # diagnostics, so a previous compiled run's must not survive it.
             self.engine.last_solver_diagnostics = {}
+            self.engine.compiled_run_failure = None
             self.time_step = 0
             self._timeline_list = [self.time_step]
             self.timeline = np.array([self.time_step])
@@ -1140,7 +1194,7 @@ class DSim:
 
             # Run batch (compiled or interpreter)
             use_fast = getattr(self, "use_fast_solver", True)
-            compilable = self.engine.check_compilability(root_blocks) if use_fast else False
+            compilable = self._is_compilable(root_blocks) if use_fast else False
 
             if cancel_cb is not None and cancel_cb():
                 self.execution_initialized = False
@@ -1165,6 +1219,8 @@ class DSim:
                     self.execution_initialized = False
                     return (True, "")
                 # Fall through to interpreter if compiled fails
+                if not self._restart_on_interpreter():
+                    return (False, self.error_msg)
 
             # Interpreter mode
             steps = 0

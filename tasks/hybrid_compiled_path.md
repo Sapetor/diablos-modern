@@ -106,10 +106,27 @@ for 2e-12. Acceptance: `scripts/benchmarks/pathsim/s1_sampled_data.py`.
   so a ZOH behind a Hysteresis samples the seeded mode and a Hysteresis behind
   a ZOH ends up seeded from the first sample (it had kept the empty holder's
   mode for the whole run). Tests: `tests/regression/test_t0_initialization.py`.
-- **Inherited rates inside a Subsystem.** The root-level gate in
-  `DSim.execution_batch` sees the unflattened block, whose
-  `effective_sample_time` is not resolved, so an inherited-rate DiscreteTF in a
-  subsystem falls back as "unresolved". Conservative, undocumented elsewhere.
+- ~~**Inherited rates inside a Subsystem.**~~ Closed 2026-12-25: the check in
+  `DSim.execution_batch` and `DSim.run_tuning_simulation` read the unflattened
+  blocks, whose `effective_sample_time` is never resolved, so an inherited-rate
+  DiscreteTF in a subsystem fell back as "unresolved". Both now call
+  `DSim._is_compilable`, which checks `engine.active_blocks_list`, the list the
+  runner compiles. Tests: `tests/regression/test_subsystem_inherited_rates.py`.
+- ~~**Digital loops with no continuous state.**~~ Closed 2026-12-25: a strictly
+  proper sampled block published y[k] only at its own update, so the loop looked
+  cyclic to `_sample_update_order` and its first block sampled y[k-1]. Such
+  blocks now latch y[k] before any update (`discrete.publish_output`). A loop
+  of two or more sampled blocks without any delay is refused
+  (`system_compiler.sampled_cycle`).
+- ~~**A relay behind a sampled signal.**~~ Closed 2026-12-25: `Hysteresis` is
+  frozen between located crossings, and a jump at a sample instant has none, so
+  the relay never switched. `zero_crossing.settle_latches` now compares the
+  relays with their inputs at every sample instant and after every located
+  event. Tests: `TestRelayBehindASampledSignal` in the same file and
+  `TestRelayInputJumps` in `tests/regression/test_zero_crossing.py`.
+- ~~**Vector outputs before the first sample.**~~ Closed 2026-12-25: an
+  unsampled holder published a scalar 0, which broke a Demux behind it.
+  `compiled_runner.size_sampled_outputs` records the output shapes first.
 
 ## Risks
 

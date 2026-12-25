@@ -340,11 +340,10 @@ listing the offending blocks by name, rather than emitting a script that
 quietly computes something else. The same applies to a `Step` set to *impulse*
 (it runs on the interpreter, not the compiled path), to a sample time on a
 block that cannot be sampled, to a transport delay under the fixed-step
-`Euler`/`RK4` settings, and to sampled blocks that feed each other at the same
-instant (a discrete controller and a ZOH in a loop with no continuous plant, or
-one sampled `RK4` Integrator round a Gain). Any other single sampled block that
-feeds itself exports with a warning: the script repeats the fast solver, which
-reads that feedback one sample late. A jump delayed exactly onto a sample
+`Euler`/`RK4` settings, and to sampled blocks that feed each other when none of
+them delays its input (two ZeroOrderHolds in a loop). One such block that feeds
+itself exports with a warning: the script repeats the fast solver, which reads
+that feedback one sample late. A jump delayed exactly onto a sample
 instant, or passed through two transport delays, also gives a warning, because
 the fast solver is inaccurate there. The menu command shows warnings in a dialog
 after writing the file.

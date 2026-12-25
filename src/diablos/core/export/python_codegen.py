@@ -851,6 +851,7 @@ class PythonCodeGenerator:
                 self._dstate_init[blk.name] = (
                     '{"first": True, "t_old": 0.0, "i_old": None, "didt": None}'
                 )
+        self._published: List[_Block] = []
         self._sampled = self._sample_update_order(self._sampled)
 
     def _discrete_matrices(self, blk: _Block) -> Tuple[np.ndarray, ...]:
@@ -892,17 +893,16 @@ class PythonCodeGenerator:
         feeder's fresh sample. A path through a strictly-proper state block or
         a transport delay carries no instantaneous dependency.
 
-        A cycle is refused, because no exported script could agree with both
-        the compiled run and the diagram. The compiled path keeps its scheduling
-        order there, so whichever block updates first reads the output its
-        in-cycle feeder held *before* the instant: one period late. For a cycle
-        containing a strictly proper block, which has an exact solution (its
-        output at ``k`` depends on its state only), that changes the closed-loop
-        poles; a cycle of feedthrough blocks only has no delay to break it.
+        A loop of sampled blocks needs the rule of the compiled run
+        (``compiled_runner.make_sample_hook``): the output of a strictly proper
+        block depends on its state only, so it is published before any block
+        updates, and that block is nobody's feeder. ``self._published`` lists
+        the blocks this applies to. It stays empty for a diagram without such a
+        loop, where feeders-first gives the same values.
 
-        A single block that feeds itself is late in the same way. It is refused
-        for an RK4 Integrator. The other blocks exported before cycles were
-        examined, so they still do, with a warning.
+        A loop with no strictly proper block in it has no update order and is
+        refused. A single one of those that feeds itself has only one order; it
+        exports with a warning, since it reads its own previous sample.
         """
         names = {b.name for b in sampled}
         consumers: Dict[str, set] = {b.name: set() for b in self._blocks}
@@ -926,40 +926,40 @@ class PythonCodeGenerator:
                     not self._by_name[name].is_delay
                 ):
                     stack.extend(consumers[name])
+
+        def loops():
+            succ = {n: [m for m in names if n in preds[m]] for n in names}
+            return cyclic_components([b.name for b in sampled], succ)
+
+        if self_fed or loops():
+            self._published = [b for b in sampled if self._holds_state_only(b)]
+            published = {b.name for b in self._published}
+            for deps in preds.values():
+                deps -= published
+            cycles = loops()
+            if cycles:
+                raise CodegenUnsupportedError(
+                    [
+                        (name, self._by_name[name].raw_fn, self._cycle_reason(cycle))
+                        for cycle in cycles
+                        for name in cycle
+                    ]
+                )
+            for blk in sampled:
+                if blk.name in self_fed - published:
+                    self._warn(
+                        "{}: this sampled block feeds itself with no delay in between. The fast "
+                        "solver and the exported script both read its output from one sample "
+                        "earlier.".format(blk.title)
+                    )
         ordered: List[_Block] = []
-        while True:
+        while preds:
             ready = [b for b in sampled if b.name in preds and not preds[b.name]]
-            if not ready:
-                break
             for b in ready:
                 ordered.append(b)
                 del preds[b.name]
             for deps in preds.values():
                 deps -= {b.name for b in ready}
-        # ``preds`` also holds blocks downstream of a cycle; name its members.
-        left = [b.name for b in sampled if b.name in preds]
-        succ = {n: [m for m in left if n in preds[m]] for n in left}
-        cycles = cyclic_components(left, succ)
-        in_cycle = {name for cycle in cycles for name in cycle}
-        alone = [b for b in sampled if b.name in self_fed and b.name not in in_cycle]
-        cycles += [[b.name] for b in alone if self._is_sampled_rk4(b)]
-        if cycles:
-            raise CodegenUnsupportedError(
-                [
-                    (name, self._by_name[name].raw_fn, self._cycle_reason(cycle))
-                    for cycle in cycles
-                    for name in cycle
-                ]
-            )
-        for blk in alone:
-            message = (
-                "{}: this sampled block feeds itself with no continuous state in between. The "
-                "fast solver and the exported script both read its output from one sample "
-                "earlier".format(blk.title)
-            )
-            if self._holds_state_only(blk):
-                message += ", so the loop responds one sample period late"
-            self._warn(message + ".")
         return ordered
 
     def _reads_directly(self, name: str) -> set:
@@ -1047,6 +1047,12 @@ class PythonCodeGenerator:
                         smeared.add((name, reader))
                 elif stop is not None and stop - taus[name] < start:
                     late.add((name, reader))
+        if pending and len(seen) >= _MAX_JUMPS:
+            self._warn(
+                "The check for jumps that a transport delay carries onto a sample instant or "
+                "into a second delay stopped after {} jumps, so such a case may be missing from "
+                "these warnings.".format(_MAX_JUMPS)
+            )
         for name, reader in sorted(late):
             self._warn(
                 "{}: at some of its sample instants a jump arrives through {} at that same "
@@ -1066,17 +1072,10 @@ class PythonCodeGenerator:
 
     def _cycle_reason(self, cycle: List[str]) -> str:
         """Why sampled blocks forming a same-instant loop are refused."""
-        reason = "sampled blocks feed each other at the same instant ({}), and ".format(
-            ", ".join(cycle)
+        return (
+            "sampled blocks feed each other at the same instant ({}), and none of them delays "
+            "its input, so the loop has no defined update order".format(", ".join(cycle))
         )
-        if len(cycle) == 1:
-            reason = "this sampled block feeds itself at the same instant, and "
-        if any(self._holds_state_only(self._by_name[name]) for name in cycle):
-            return reason + (
-                "the fast solver closes that loop one sample period late, so there is no "
-                "correct compiled run for the script to reproduce"
-            )
-        return reason + "none of them delays its input, so the loop has no defined update order"
 
     def _is_sampled_rk4(self, blk: _Block) -> bool:
         return blk.sampled and blk.fn == "Integrator" and self._integrator_method(blk) == "RK4"
@@ -1672,11 +1671,20 @@ class PythonCodeGenerator:
             "",
             "",
         ]
+        publish = []
+        if self._published:
+            src += self._emit_published()
+            publish = [
+                "    for ts, output in PUBLISHED:",
+                "        if abs(t - round(t / ts) * ts) <= tol:",
+                "            output()",
+            ]
         src += self._instants_source() + [
             "",
             "",
             "def sample_hook(t, x, tol):",
             '    """Update every sampled block due at ``t`` and record the held values."""',
+            *publish,
             "    for ts, update in SAMPLED:",
             "        if abs(t - round(t / ts) * ts) <= tol:",
             "            update(t, evaluate(t, x)[1])",
@@ -1730,7 +1738,7 @@ class PythonCodeGenerator:
             "        gaps = [np.ravel(np.asarray(s[key], dtype=float)) - level for s in signals]",
             "        for a, b, left, right in zip(nodes[:-1], nodes[1:], gaps[:-1], gaps[1:]):",
             "            for i, (ga, gb) in enumerate(zip(*np.broadcast_arrays(left, right))):",
-            "                if ga * gb > 0 or ga == gb:",
+            "                if (ga > 0 and gb > 0) or (ga < 0 and gb < 0) or ga == gb:",
             "                    continue",
             "                # A signal can also jump onto its level, or off it: count the level",
             "                # as the far side, so that the root is the instant of the jump.",
@@ -1898,6 +1906,45 @@ class PythonCodeGenerator:
         """``signals["<var>"]`` for the signal wired into ``port``, or None."""
         src = self._input_expr(blk, port)
         return 'signals["{}"]'.format(src) if src else None
+
+    def _emit_published(self) -> List[str]:
+        """``PUBLISHED``: outputs that depend on a state only, latched before the updates."""
+        src = []
+        for blk in self._published:
+            v = blk.var
+            value = 's["out"]'
+            if blk.fn == "Integrator":
+                if self._is_sampled_rk4(blk):
+                    value = 's["aux"] if s["stage"] else s["out"]'
+                body = ['    _HELD["{}"] = np.array({}, dtype=float)'.format(v, value)]
+            else:
+                body = [
+                    '    y = {} @ s["x"]'.format(self._matrix_const(blk, "C")),
+                    '    _HELD["{}"] = np.array(y.item() if y.size == 1 else y.flatten())'.format(
+                        v
+                    ),
+                ]
+            src += [
+                "def _output_{}():".format(v),
+                '    """{}: its output at an instant, from its state alone."""'.format(blk.title),
+                '    s = _DSTATE["{}"]'.format(v),
+                *body,
+                "",
+                "",
+            ]
+        src += [
+            "# These outputs do not depend on the input of the same instant. They are",
+            "# latched first, so a loop of sampled blocks reads the present ones.",
+            "PUBLISHED = [",
+            *(
+                "    ({}, _output_{}),".format(self._rate_const(blk), blk.var)
+                for blk in self._published
+            ),
+            "]",
+            "",
+            "",
+        ]
+        return src
 
     def _emit_sample_update(self, blk: _Block) -> List[str]:
         """``_sample_<var>(t, signals)``: one sample of ``blk`` at instant ``t``.

@@ -425,13 +425,15 @@ def test_chain_of_strictly_proper_user_blocks(project):
     assert np.max(np.abs(y - (1 - (1 + t / 0.5) * np.exp(-t / 0.5)))) < 1e-8
 
 
-def test_false_direct_feedthrough_declaration_is_an_error(project):
-    """The input reaches y although the block promises it does not."""
-    from diablos.core.api import SimulationError
-
+def test_false_direct_feedthrough_declaration_is_reported(project):
+    """The input reaches y although the block promises it does not. The kernel's
+    result is dropped: ``execute()`` runs instead, and the reason names the block."""
     diagram = chain(project, "StrictLag", d=0.5)
-    with pytest.raises(SimulationError, match=r"b \(StrictLag\) declares direct_feedthrough"):
-        diagram.run(solver="compiled")
+    t, y = run(diagram, "interpreter", solver="compiled")
+    reference = chain(project, "StrictLag", d=0.5)
+    np.testing.assert_array_equal(y, run(reference, "interpreter", solver="interpreter")[1])
+    reason = diagram.dsim.engine.get_compile_fallback_reason()
+    assert "b (StrictLag) declares direct_feedthrough" in reason
 
 
 def test_states_without_a_kernel_stay_on_the_interpreter(project):

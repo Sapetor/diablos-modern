@@ -488,10 +488,11 @@ result and the export gives a warning. Compare with the fast solver turned off:
 The menu command shows the warnings in a dialog after it writes the file; the
 `export-python` command logs them.
 
-One sampled block that feeds itself through direct-feedthrough blocks (a
-discrete accumulator round a Gain, say) exports with a warning: the fast solver
-and the script both read the block's output from one sample earlier, so the loop
-responds one sample period late. Compare with the fast solver turned off.
+A loop of sampled blocks with no continuous state in it exports when one of them
+is strictly proper (a discrete transfer function with a delay, a sampled
+Integrator). One sampled block without a delay that feeds itself, such as a
+ZeroOrderHold round a Gain, exports with a warning: the fast solver and the
+script both read the block's output from one sample earlier.
 
 Subsystems are flattened first, so a diagram built from these blocks inside
 subsystems still exports.
@@ -505,11 +506,9 @@ the offending blocks:
   `RateLimiter`
 - an Integrator with an event-triggered reset
 - a `sampling_time` on a block that cannot be sampled (a Gain, say), a
-  sampled block with no rate to run at, and sampled blocks that feed each other
-  through direct-feedthrough blocks with no continuous state between them: the
-  fast solver closes such a loop one sample period late, so there is no correct
-  compiled run to reproduce. A sampled Integrator set to `RK4` that feeds itself
-  is refused for the same reason
+  sampled block with no rate to run at, and two or more sampled blocks that feed
+  each other when none of them delays its input: such a loop has no defined
+  update order
 - a `TransportDelay` with a delay of zero or less, or under the fixed-step
   `Euler` / `RK4` settings (both run on the interpreter), and
   `VariableTransportDelay`

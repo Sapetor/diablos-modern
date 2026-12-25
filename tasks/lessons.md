@@ -145,6 +145,56 @@ outport.name = f"outport{outport_idx}"  # CRITICAL: Update name to match port in
 
 **Lesson**: When creating Inport/Outport blocks programmatically, always explicitly set the `name` attribute to match the 1-based port index (`inport1`, `inport2`, `outport1`, `outport2`). The `name` is used by the flattener to resolve signal paths through subsystems.
 
+### Run-Time Attributes Live on the Flattened Clones (December 2026)
+
+**Problem**: a diagram fell back to the interpreter with "its sample time is
+unresolved" only when the inheriting block sat inside a Subsystem.
+
+**Root Cause**: the flattener deep-copies the blocks of a Subsystem, and
+`propagate_sample_times` writes `effective_sample_time` on the copies in
+`engine.active_blocks_list`. The compilability check read the originals, which
+stay at -1. In a flat diagram the active list holds the originals themselves,
+so flat tests cannot detect this.
+
+**Lesson**: after `initialize_execution`, read run-time attributes
+(`effective_sample_time`, `hierarchy`, resolved `exec_params`) from
+`engine.active_blocks_list`, and test each such reader with the block inside a
+Subsystem.
+
+### Widening a Gate Exposes the Path Behind It (December 2026)
+
+**Problem**: once the check above accepted nested inherited rates, purely
+digital loops gave wrong values with no warning, and a Demux behind a sampled
+vector failed the run. Both defects already affected the flat drawing. The new
+tests only closed the loop through a continuous plant, which hides them.
+
+**Lesson**: when more diagrams reach the compiled path, compare it with the
+interpreter or a hand recursion on loops made of sampled blocks only, on vector
+signals, with a relay behind a sampled block, and with the blocks grouped in
+different ways.
+
+### A Located Event Cannot See a Jump (December 2026)
+
+**Problem**: a Hysteresis block behind a ZOH, a Step or another relay kept its
+first mode for the whole compiled run, with no error.
+
+**Root Cause**: the latch is frozen between located roots of `u - threshold`.
+When `u` jumps at a segment boundary, the sign differs on the two sides and no
+root lies inside either segment.
+
+**Lesson**: after anything that makes signals jump, compare every latch with its
+input (`zero_crossing.settle_latches`). While several blocks update at one
+instant, start each comparison from the mode held before the instant.
+
+### A Fallback After a Partial Run Needs a New Initialization (December 2026)
+
+**Problem**: when the compiled run failed in its replay, the interpreter that
+took over lost the t = 0 sample and shifted every trace by one step.
+
+**Lesson**: a failed attempt may have changed Scope histories and block state.
+Initialize again before the second engine runs. Test the fallback with a real
+failure in each stage, not with a stub that fails before touching a block.
+
 ---
 
 ## Block Parameter Naming

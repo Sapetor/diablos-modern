@@ -494,6 +494,30 @@ def test_a_reset_that_moves_another_trigger_sets_it_off():
     np.testing.assert_allclose(_trace(r, "b")[off], (r.time % 1.0)[off], atol=1e-8)
 
 
+@pytest.mark.parametrize("method", ADAPTIVE)
+@pytest.mark.parametrize("start, slope, ts", [(1.0, 2.0, 0.5), (0.0, 4.0, 0.25), (1.5, 0.5, 0.5)])
+def test_an_edge_exactly_on_an_unrelated_sample_instant(method, start, slope, ts):
+    """The ramp reaches its threshold where a segment ends, so rounding decides
+    on which side the end point lies. No reset may be lost there."""
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    _constant(b, "u", slope)
+    _constant(b, "limit", 2.0)
+    b.add_block("Sum", 0, 0, name="gap", params={"sign": "+-"}, in_ports=2)
+    _integrator(b, "x", "u", trigger="gap", init_conds=start, reset="rising")
+    b.connect("x", 0, "gap", 0)
+    b.connect("limit", 0, "gap", 1)
+    _sine(b, "other", 1.0)
+    _hold(b, "other", "held", ts)
+    _scope(b, "x", "held")
+    result = from_builder(b).run(t=3.3, dt=0.01, method=method)
+    period = (2.0 - start) / slope
+    resets = period * np.arange(1, int(3.3 / period) + 1)
+    np.testing.assert_allclose(_events(result, "x"), resets, atol=1e-7)
+    inside = np.abs(result.time[:, None] - resets).min(axis=1) > 1e-6
+    exact = start + slope * (result.time - period * np.floor(result.time / period + 1e-9))
+    np.testing.assert_allclose(_trace(result, "x")[inside], exact[inside], atol=1e-6)
+
+
 def test_resets_that_retrigger_themselves_at_one_instant_raise():
     """x -> -2x - 0.1 maps zero to -0.1, 0.1, -0.3, 0.5, ...: a new edge every time."""
     b = DiagramBuilder(sim_time=2.0, sim_dt=0.01)

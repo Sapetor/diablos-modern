@@ -387,9 +387,8 @@ class TestUnsupportedDiagrams:
         assert "no defined update order" in excinfo.value.blocks[0][2]
 
     def test_sampled_blocks_feeding_each_other_are_refused(self):
-        """The fast solver closes a cycle of sampled blocks through feedthrough
-        blocks one period late (see TestSampledCycleRefusal), so there is no
-        compiled run worth reproducing."""
+        """Neither block delays its input, so there is no order to update them in.
+        With a strictly proper block in the loop there is: see TestSampledLoops."""
         blocks = [
             FakeBlock("const0", "Constant", {"value": 1.0}, 0, 1),
             FakeBlock("sum1", "Sum", {"sign": "+-"}, 2, 1),
@@ -397,7 +396,7 @@ class TestUnsupportedDiagrams:
             FakeBlock(
                 "tf3",
                 "TranFn",
-                {"numerator": [1.0], "denominator": [1.0, 1.0], "sampling_time": 0.1},
+                {"numerator": [1.0, 0.0], "denominator": [1.0, 1.0], "sampling_time": 0.1},
                 1,
                 1,
             ),
@@ -411,7 +410,7 @@ class TestUnsupportedDiagrams:
         with pytest.raises(CodegenUnsupportedError, match="feed each other") as excinfo:
             generate_python_script(blocks, lines)
         assert [name for name, _, _ in excinfo.value.blocks] == ["zoh2", "tf3"]
-        assert "one sample period late" in excinfo.value.blocks[0][2]
+        assert "no defined update order" in excinfo.value.blocks[0][2]
 
     def test_continuous_diagram_has_no_sampled_machinery(self):
         blocks, lines = _first_order_loop()
@@ -953,98 +952,123 @@ class TestSampledRk4Integrator:
 
 @pytest.mark.unit
 @pytest.mark.slow
-class TestSampledCycleRefusal:
+class TestSampledLoops:
+    """Loops of sampled blocks with no continuous state in between. A strictly
+    proper block's output at an instant depends on its state only, so it is
+    latched before any block updates, in the app and in the script."""
+
     @staticmethod
-    def _self_loop(fn, params):
+    def _self_loop(fn, params, gain=-3.0):
         return _wire(
             [
                 ("i", fn, dict(params, sampling_time=0.1)),
-                ("g", "Gain", {"gain": -3.0}),
+                ("g", "Gain", {"gain": gain}),
                 ("sc", "Scope", {"labels": "y"}, 1, 0),
             ],
             [("i", "g", 0), ("g", "i", 0), ("i", "sc", 0)],
             sim_time=1.0,
         )
 
-    def test_an_rk4_integrator_feeding_itself_is_refused(self, qapp, tmp_path):
-        """One block round a Gain is a loop too. The interpreter follows the stage
-        recursion with same-instant feedback; the fast solver does not."""
-        from diablos.core import cli
-        from diablos.core.analysis.resim import harvest_scope_signals
-
-        path = str(tmp_path / "self.diablos")
-        self._self_loop("Integrator", {"init_conds": 1.0, "method": "RK4"}).save(path)
-        exact = _rk4_stage_sequence(11, 0.1, 1.0, lambda k, held: -3.0 * held)
-        error = {}
-        for fast in (True, False):
-            dsim = cli.run_diagram(path, use_fast_solver=fast)
-            y = np.ravel(harvest_scope_signals(dsim)["signals"]["y"])[::10]
-            error[fast] = float(np.max(np.abs(y - exact)))
-        assert error[False] <= 1e-12
-        assert error[True] > 0.1
-        with pytest.raises(CodegenError, match="feeds itself.*one sample period late"):
-            cli.export_python(path, out_path=str(tmp_path / "self.py"))
-
-    @pytest.mark.parametrize(
-        "fn, params, late",
-        [
-            ("Integrator", {"init_conds": 1.0, "method": "FWD_EULER"}, True),
-            ("DiscreteTranFn", {"numerator": [1.0], "denominator": [1.0, -0.5]}, True),
-            ("ZeroOrderHold", {}, False),
-        ],
-    )
-    def test_other_blocks_feeding_themselves_export_with_a_warning(
-        self, qapp, tmp_path, fn, params, late
-    ):
-        """These exported before cycles were examined. The script still reproduces
-        the fast solver, and the user is told what that loop does."""
+    @staticmethod
+    def _warnings(tmp_path):
         from diablos.core import cli
 
-        generated, reference = _export_and_reference(self._self_loop(fn, params), tmp_path)
-        assert _max_diff(generated, reference) <= 1e-12
         dsim, _ = cli.load_diagram(str(tmp_path / "sampled.diablos"))
         generator = PythonCodeGenerator(dsim.blocks_list, dsim.line_list)
         generator.generate()
-        assert len(generator.warnings) == 1
-        assert "feeds itself" in generator.warnings[0]
-        assert ("one sample period late" in generator.warnings[0]) is late
+        return generator.warnings
 
-    def test_the_compiled_run_of_a_cycle_is_still_wrong(self, qapp, tmp_path):
-        """Why the exporter refuses: G(z) = 1/(z - 0.5) behind a ZOH with unit
-        feedback has the exact solution y[k+1] = 1 - 0.5 y[k]. The interpreter
-        gives it; the fast solver feeds back y[k-1]. When this test fails
-        because the fast solver was fixed, lift the refusal
-        (PythonCodeGenerator._sample_update_order)."""
-        from diablos.core import cli
-        from diablos.core.analysis.resim import harvest_scope_signals
+    @pytest.mark.parametrize(
+        "fn, params, exact",
+        [
+            # y[k+1] = y[k] - 0.3 y[k]
+            ("Integrator", {"init_conds": 1.0, "method": "FWD_EULER"}, 0.7 ** np.arange(11)),
+            (
+                "Integrator",
+                {"init_conds": 1.0, "method": "RK4"},
+                _rk4_stage_sequence(11, 0.1, 1.0, lambda k, held: -3.0 * held),
+            ),
+            # x[k+1] = 0.5 x[k] - 3 x[k]
+            (
+                "DiscreteStateSpace",
+                {"A": [[0.5]], "B": [[1.0]], "C": [[1.0]], "D": [[0.0]], "init_conds": [1.0]},
+                (-2.5) ** np.arange(11),
+            ),
+        ],
+    )
+    def test_a_strictly_proper_block_round_a_gain(self, qapp, tmp_path, fn, params, exact):
+        generated, reference = _export_and_reference(self._self_loop(fn, params), tmp_path)
+        np.testing.assert_allclose(np.ravel(generated["y"])[::10], exact, rtol=1e-12)
+        assert _max_diff(generated, reference) <= 1e-9
+        assert not any("feeds itself" in w for w in self._warnings(tmp_path))
 
-        dtf = {"numerator": [1.0], "denominator": [1.0, -0.5], "sampling_time": 0.1}
+    def test_a_hold_round_a_gain_exports_with_a_warning(self, qapp, tmp_path):
+        """It has no delay, so the script and the app read its previous sample."""
+        generated, reference = _export_and_reference(self._self_loop("ZeroOrderHold", {}), tmp_path)
+        assert _max_diff(generated, reference) <= 1e-12
+        (warning,) = self._warnings(tmp_path)
+        assert "feeds itself" in warning
+
+    @pytest.mark.parametrize("n_vector", [1, 2])
+    def test_controller_and_hold_in_a_digital_loop(self, qapp, tmp_path, n_vector):
+        """G(z) = 1/(z - 0.5) behind a ZOH with unit feedback: y[k+1] = 1 - 0.5 y[k]."""
+        eye = np.eye(n_vector)
+        system = {
+            "A": (0.5 * eye).tolist(),
+            "B": eye.tolist(),
+            "C": eye.tolist(),
+            "D": (0.0 * eye).tolist(),
+            "sampling_time": 0.1,
+        }
         b = _wire(
             [
-                ("r", "Constant", {"value": 1.0}),
+                ("r", "Constant", {"value": 1.0 if n_vector == 1 else [1.0] * n_vector}),
                 ("e", "Sum", {"sign": "+-"}, 2, 1),
                 ("z", "ZeroOrderHold", {"sampling_time": 0.1}),
-                ("g", "DiscreteTranFn", dtf),
+                ("g", "DiscreteStateSpace", system),
                 ("sc", "Scope", {"labels": "y"}, 1, 0),
             ],
             [("r", "e", 0), ("g", "e", 1), ("e", "z", 0), ("z", "g", 0), ("g", "sc", 0)],
             sim_time=1.0,
             sim_dt=0.1,
         )
-        path = str(tmp_path / "cycle.diablos")
-        b.save(path)
+        generated, reference = _export_and_reference(b, tmp_path)
         exact = [0.0]
         for _ in range(10):
             exact.append(1.0 - 0.5 * exact[-1])
-        error = {}
-        for fast in (True, False):
-            dsim = cli.run_diagram(path, use_fast_solver=fast)
-            y = np.ravel(harvest_scope_signals(dsim)["signals"]["y"])
-            error[fast] = float(np.max(np.abs(y - exact)))
-        assert error[False] <= 1e-12
-        assert error[True] > 0.5
-        with pytest.raises(CodegenError, match="one sample period late"):
+        signals = [np.ravel(generated[key]) for key in generated.files if key != "t"]
+        assert len(signals) == n_vector
+        for y in signals:
+            np.testing.assert_allclose(y, exact, rtol=0, atol=1e-12)
+        assert _max_diff(generated, reference) <= 1e-12
+
+    def test_holds_that_feed_each_other_are_refused(self, qapp, tmp_path):
+        from diablos.core import cli
+
+        b = _wire(
+            [
+                ("r", "Constant", {"value": 1.0}),
+                ("e", "Sum", {"sign": "+-"}, 2, 1),
+                ("z1", "ZeroOrderHold", {"sampling_time": 0.1}),
+                ("z2", "ZeroOrderHold", {"sampling_time": 0.1}),
+                ("sc", "Scope", {"labels": "y"}, 1, 0),
+            ],
+            [("r", "e", 0), ("z2", "e", 1), ("e", "z1", 0), ("z1", "z2", 0), ("z2", "sc", 0)],
+            sim_time=1.0,
+        )
+        path = str(tmp_path / "cycle.diablos")
+        b.save(path)
+        with pytest.raises(CodegenError, match="no defined update order"):
             cli.export_python(path, out_path=str(tmp_path / "cycle.py"))
+
+    def test_other_scripts_do_not_get_the_extra_pass(self, qapp, tmp_path):
+        from diablos.core import cli
+
+        path = str(tmp_path / "rated.diablos")
+        _rated_loop().save(path)
+        script = tmp_path / "rated.py"
+        cli.export_python(path, out_path=str(script))
+        assert "PUBLISHED" not in script.read_text(encoding="utf-8")
 
 
 def _held_input_exact(t):
@@ -1126,6 +1150,62 @@ class TestDelayExport:
         for label, fn in exact.items():
             np.testing.assert_allclose(np.ravel(generated[label]), fn(t), atol=1e-7, err_msg=label)
         assert _max_diff(generated, reference) <= 1e-9
+
+    @pytest.mark.parametrize(
+        "corner", [("Abs", {}), ("Saturation", {"min": 0.0, "max": 10.0})], ids=["abs", "sat"]
+    )
+    def test_a_signal_that_decays_to_a_corner(self, qapp, tmp_path, corner):
+        """exp(-50 t) ends far below 1e-162, where the product of two samples
+        underflows to 0. That is not a crossing."""
+        lag = {"A": [[-50.0]], "B": [[1.0]], "C": [[1.0]], "D": [[0.0]], "init_conds": [1.0]}
+        b = _wire(
+            [
+                ("u", "Constant", {"value": 0.0}),
+                ("p", "StateSpace", lag),
+                ("c", *corner),
+                ("d", "TransportDelay", {"delay_time": 0.5, "initial_value": 0.0}),
+                ("x", "Integrator", {"init_conds": 0.0}),
+                ("sc", "Scope", {"labels": "x"}, 1, 0),
+            ],
+            [("u", "p", 0), ("p", "c", 0), ("c", "d", 0), ("d", "x", 0), ("x", "sc", 0)],
+            sim_time=10.0,
+        )
+        generated, _reference = _export_and_reference(b, tmp_path)
+        t = np.ravel(generated["t"])
+        exact = np.where(t > 0.5, (1.0 - np.exp(-50.0 * (t - 0.5))) / 50.0, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["x"]), exact, atol=1e-6)
+
+    def test_simulate_can_be_called_again(self, qapp, tmp_path):
+        """The delay history of the first call must not reach the second."""
+        import runpy
+
+        from diablos.core import cli
+
+        path, script = str(tmp_path / "again.diablos"), str(tmp_path / "again.py")
+        _delay_cases()["dde"]()[0].save(path)
+        cli.export_python(path, out_path=script)
+        simulate = runpy.run_path(script)["simulate"]
+        first, second = simulate(), simulate()
+        for a, b in zip(first, second):
+            if isinstance(a, dict):
+                assert set(a) == set(b)
+                for key in a:
+                    np.testing.assert_array_equal(a[key], b[key])
+            else:
+                np.testing.assert_array_equal(a, b)
+
+    def test_an_incomplete_jump_check_is_reported(self, qapp, tmp_path, monkeypatch):
+        from diablos.core import cli
+        from diablos.core.export import python_codegen
+
+        path = str(tmp_path / "held.diablos")
+        _delay_cases()["held"]()[0].save(path)
+        dsim, _ = cli.load_diagram(path)
+        for limit, reported in ((20000, False), (2, True)):
+            monkeypatch.setattr(python_codegen, "_MAX_JUMPS", limit)
+            generator = PythonCodeGenerator(dsim.blocks_list, dsim.line_list)
+            generator.generate()
+            assert any("stopped after 2 jumps" in w for w in generator.warnings) is reported
 
     def test_networked_loop_matches_exact_propagation(self, qapp, tmp_path):
         """Sampled P control (Ts = 0.1) of 1/s through a 0.15 s actuator delay.
