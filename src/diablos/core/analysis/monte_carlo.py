@@ -30,6 +30,7 @@ from diablos.core.analysis.resim import (
     root_blocks_of,
     validate_target,
 )
+from diablos.core.analysis.experiment_storage import ExperimentStorage
 from diablos.core.analysis.parallel import run_indexed
 from diablos.core.analysis.streaming import EnsembleAccumulator, reduce_run
 
@@ -74,6 +75,7 @@ class MonteCarloRunner:
         cancel_cb=None,
         keep_traces=True,
         workers=1,
+        trace_dir=None,
     ):
         """Run ``n_runs`` simulations and aggregate ensemble statistics.
 
@@ -106,10 +108,21 @@ class MonteCarloRunner:
                 ``> 1`` runs on a spawn-based process pool (see
                 :mod:`diablos.core.analysis.parallel`). Results are bit-identical for the
                 same master seed whatever the worker count.
+            trace_dir: folder for the kept traces (created if missing). They are
+                written there run by run instead of being held in memory, and
+                ``runs`` is a :class:`~diablos.core.analysis.trace_store.DiskTraces`
+                over ``<trace_dir>/traces.npy``; every value, percentiles
+                included, is bit-identical to the in-memory result. Needs
+                ``keep_traces`` other than ``False``/``0``. A cancelled ensemble
+                leaves ``traces.npy.part`` (which its partial result reads); a
+                failed one leaves neither. Raises ``FileExistsError`` before the
+                first run if the folder already holds traces.
 
         Returns:
             An ensemble-result dict (see :meth:`_aggregate`).
         """
+        if trace_dir is not None and int(keep_traces or 0) <= 0:
+            raise ValueError("trace_dir needs kept traces; use keep_traces=True or a run count")
         dsim = self.dsim
         sim_time = float(sim_time if sim_time is not None else getattr(dsim, "sim_time", 1.0))
         sim_dt = float(sim_dt if sim_dt is not None else getattr(dsim, "sim_dt", 0.01))
@@ -162,39 +175,41 @@ class MonteCarloRunner:
                 samplers[key] = bounds
             original[key] = b.params[pn]
 
-        acc = EnsembleAccumulator(n_runs, keep_traces=keep_traces)
-        try:
-            run_indexed(
-                dsim,
-                n_runs,
-                assignments_for,
-                acc.add,
-                sim_time,
-                sim_dt,
-                keep_signals=True,  # per-timestep statistics need every trace once
-                workers=workers,
-                progress_cb=progress_cb,
-                cancel_cb=cancel_cb,
-                label="Monte-Carlo run",
-            )
-        finally:
-            for (bn, pn), val in original.items():
-                b = blocks_by_name.get(bn)
-                if b is None:
-                    continue
-                if val is None:
-                    b.params.pop(pn, None)
-                else:
-                    b.params[pn] = val
-                # Keep exec_params in sync with params (restore the original value
-                # rather than dropping the key) so the diagram is left untouched.
-                if getattr(b, "exec_params", None) is not None:
+        with ExperimentStorage(n_runs, trace_dir, kind="monte_carlo") as storage:
+            acc = EnsembleAccumulator(n_runs, keep_traces=keep_traces, store=storage.store)
+            storage.acc = acc
+            try:
+                run_indexed(
+                    dsim,
+                    n_runs,
+                    assignments_for,
+                    storage.record,
+                    sim_time,
+                    sim_dt,
+                    keep_signals=True,  # per-timestep statistics need every trace once
+                    workers=workers,
+                    progress_cb=progress_cb,
+                    cancel_cb=cancel_cb,
+                    label="Monte-Carlo run",
+                )
+            finally:
+                for (bn, pn), val in original.items():
+                    b = blocks_by_name.get(bn)
+                    if b is None:
+                        continue
                     if val is None:
-                        b.exec_params.pop(pn, None)
+                        b.params.pop(pn, None)
                     else:
-                        b.exec_params[pn] = val
+                        b.params[pn] = val
+                    # Keep exec_params in sync with params (restore the original value
+                    # rather than dropping the key) so the diagram is left untouched.
+                    if getattr(b, "exec_params", None) is not None:
+                        if val is None:
+                            b.exec_params.pop(pn, None)
+                        else:
+                            b.exec_params[pn] = val
 
-        return acc.result()
+            return storage.finish(acc.result, "runs")
 
     def _harvest(self):
         """Read each Scope's trace(s) into {signal_name: 1-D ndarray} + timeline."""

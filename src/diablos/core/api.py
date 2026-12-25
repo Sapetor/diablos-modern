@@ -263,6 +263,7 @@ class Diagram:
         dt: Optional[float] = None,
         keep_traces: Any = True,
         workers: int = 1,
+        trace_dir: Any = None,
     ) -> Dict[str, Any]:
         """Run a seeded Monte-Carlo ensemble; see ``MonteCarloRunner.run``.
 
@@ -276,6 +277,8 @@ class Diagram:
         ``keep_traces=False`` keeps only the streamed statistics (``p5``/``p50``
         /``p95`` are then ``None``); an int K keeps a sample of K runs.
         ``workers > 1`` runs in that many processes, with identical results.
+        ``trace_dir`` writes the kept traces to ``traces.npy`` in that folder
+        instead of holding them in memory; ``runs`` then reads them from there.
         """
         from diablos.core.analysis.monte_carlo import MonteCarloRunner
 
@@ -288,6 +291,7 @@ class Diagram:
             samplers=samplers,
             keep_traces=keep_traces,
             workers=workers,
+            trace_dir=trace_dir,
         )
 
     def sweep(
@@ -297,6 +301,7 @@ class Diagram:
         dt: Optional[float] = None,
         keep_traces: bool = True,
         workers: int = 1,
+        trace_dir: Any = None,
     ) -> Dict[str, Any]:
         """Run a 1-D or 2-D parameter sweep; see ``ParameterSweepRunner.run``.
 
@@ -305,13 +310,19 @@ class Diagram:
         per-value ``metrics``; 2-D: a metric grid). The diagram's parameters
         are restored afterwards. ``keep_traces=False`` drops the 1-D response
         family (2-D sweeps never keep traces); ``workers > 1`` runs in that
-        many processes, with identical results.
+        many processes, with identical results. ``trace_dir`` writes the 1-D
+        family to ``traces.npy`` in that folder instead of holding it in memory.
         """
         from diablos.core.analysis.parameter_sweep import ParameterSweepRunner
 
         t, dt = self._prepare_batch(t, dt)
         return ParameterSweepRunner(self._dsim).run(
-            list(axes), sim_time=t, sim_dt=dt, keep_traces=keep_traces, workers=workers
+            list(axes),
+            sim_time=t,
+            sim_dt=dt,
+            keep_traces=keep_traces,
+            workers=workers,
+            trace_dir=trace_dir,
         )
 
     def find_operating_point(

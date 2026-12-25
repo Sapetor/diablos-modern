@@ -27,6 +27,7 @@ Result-dict contract::
       "signals": {
         signal_name: {
           "traces":  ndarray(Nx, L),                 # 1-D with keep_traces only
+                   | DiskTraces(Nx, L),              # ... and trace_dir
           "metrics": {name: ndarray(Nx)},            # 1-D
                    | {name: ndarray(Nx, Ny)},        # 2-D
         }
@@ -40,6 +41,7 @@ run succeeded.
 import logging
 import numpy as np
 
+from diablos.core.analysis.experiment_storage import ExperimentStorage
 from diablos.core.analysis.parallel import run_indexed
 from diablos.core.analysis.resim import iter_blocks_qualified, root_blocks_of, validate_target
 from diablos.core.analysis.streaming import SweepAccumulator
@@ -62,6 +64,7 @@ class ParameterSweepRunner:
         cancel_cb=None,
         keep_traces=True,
         workers=1,
+        trace_dir=None,
     ):
         """Sweep one or two parameters across their value grids.
 
@@ -83,6 +86,12 @@ class ParameterSweepRunner:
             workers: ``1`` (default) runs in this process; ``> 1`` runs on a
                 spawn-based process pool (see :mod:`diablos.core.analysis.parallel`),
                 with results identical to ``workers=1``.
+            trace_dir: 1-D with ``keep_traces`` only -- folder for the response
+                family, written there point by point instead of being held in
+                memory. ``traces`` is then a
+                :class:`~diablos.core.analysis.trace_store.DiskTraces` with the
+                same values. Same rules for existing files, cancellation and
+                errors as in ``MonteCarloRunner.run``.
 
         Returns:
             A sweep-result dict (see module docstring).
@@ -90,6 +99,8 @@ class ParameterSweepRunner:
         dsim = self.dsim
         if not axes or len(axes) not in (1, 2):
             raise ValueError("axes must contain 1 or 2 entries")
+        if trace_dir is not None and (len(axes) != 1 or not keep_traces):
+            raise ValueError("trace_dir needs a 1-D sweep with keep_traces=True")
         sim_time = float(sim_time if sim_time is not None else getattr(dsim, "sim_time", 1.0))
         sim_dt = float(sim_dt if sim_dt is not None else getattr(dsim, "sim_dt", 0.01))
         # Includes blocks nested in Subsystems, keyed by qualified "Sub/block" name.
@@ -129,41 +140,43 @@ class ParameterSweepRunner:
                 for axi, (_b, bn, pn, values) in enumerate(resolved)
             }
 
-        acc = SweepAccumulator(mode, shape, keep_traces=keep_traces)
-        try:
-            run_indexed(
-                dsim,
-                n_points,
-                assignments_for,
-                acc.add,
-                sim_time,
-                sim_dt,
-                keep_signals=acc.keep_traces,
-                workers=workers,
-                progress_cb=progress_cb,
-                cancel_cb=cancel_cb,
-                label="sweep point",
-            )
-        finally:
-            for (bn, pn), val in original.items():
-                b = blocks_by_name.get(bn)
-                if b is None:
-                    continue
-                if val is None:
-                    b.params.pop(pn, None)
-                else:
-                    b.params[pn] = val
-                # Keep exec_params in sync with params (restore the original value
-                # rather than dropping the key) so the diagram is left untouched.
-                if getattr(b, "exec_params", None) is not None:
+        with ExperimentStorage(n_points, trace_dir, kind="sweep") as storage:
+            acc = SweepAccumulator(mode, shape, keep_traces=keep_traces, store=storage.store)
+            storage.acc = acc
+            try:
+                run_indexed(
+                    dsim,
+                    n_points,
+                    assignments_for,
+                    storage.record,
+                    sim_time,
+                    sim_dt,
+                    keep_signals=acc.keep_traces,
+                    workers=workers,
+                    progress_cb=progress_cb,
+                    cancel_cb=cancel_cb,
+                    label="sweep point",
+                )
+            finally:
+                for (bn, pn), val in original.items():
+                    b = blocks_by_name.get(bn)
+                    if b is None:
+                        continue
                     if val is None:
-                        b.exec_params.pop(pn, None)
+                        b.params.pop(pn, None)
                     else:
-                        b.exec_params[pn] = val
+                        b.params[pn] = val
+                    # Keep exec_params in sync with params (restore the original value
+                    # rather than dropping the key) so the diagram is left untouched.
+                    if getattr(b, "exec_params", None) is not None:
+                        if val is None:
+                            b.exec_params.pop(pn, None)
+                        else:
+                            b.exec_params[pn] = val
 
-        result = self._result_skeleton(mode, resolved, n_points)
-        result["n_ok"] = acc.n_ok
-        return acc.fill(result)
+            result = self._result_skeleton(mode, resolved, n_points)
+            result["n_ok"] = acc.n_ok
+            return storage.finish(lambda: acc.fill(result), "traces")
 
     @staticmethod
     def _result_skeleton(mode, resolved, n_points):
