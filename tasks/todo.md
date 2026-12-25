@@ -43,7 +43,15 @@ checkable (2026-10-02 pass noted per item).
   blocks through feedthrough blocks, a sampled RK4 Integrator.
   Inherited rates inside a Subsystem done (2026-12-25): the check that picks
   the engine reads the flattened blocks, where inherited rates are resolved;
-  tests in `tests/regression/test_subsystem_inherited_rates.py`.
+  tests in `tests/regression/test_subsystem_inherited_rates.py`. Digital loops
+  through a D = 0 block no longer gain a sample of delay (same file).
+  Open, needs a decision: one sampled block that feeds itself without a delay
+  (`z = r - k*z` through a ZOH) compiles, flat or nested, and gives
+  `z[k] = r[k] - k*z[k-1]`; the interpreter computes the same sequence but its
+  consumers receive it one sample later. Either align the interpreter or
+  refuse the loop, as is done for two or more sampled blocks. Also open: the
+  Python exporter still refuses a digital loop closed through a D = 0 block,
+  which now has an update order.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:

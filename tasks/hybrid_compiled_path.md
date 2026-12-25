@@ -112,6 +112,15 @@ for 2e-12. Acceptance: `scripts/benchmarks/pathsim/s1_sampled_data.py`.
   DiscreteTF in a subsystem fell back as "unresolved". Both now call
   `DSim._is_compilable`, which checks `engine.active_blocks_list`, the list the
   runner compiles. Tests: `tests/regression/test_subsystem_inherited_rates.py`.
+- ~~**Digital loops with no continuous state.**~~ Closed 2026-12-25: a strictly
+  proper sampled block published y[k] only at its own update, so the loop looked
+  cyclic to `_sample_update_order` and its first block sampled y[k-1]. Such
+  blocks now latch y[k] before any update (`discrete.publish_output`). A loop
+  of two or more sampled blocks without any delay is refused
+  (`system_compiler.sampled_cycle`).
+- ~~**Vector outputs before the first sample.**~~ Closed 2026-12-25: an
+  unsampled holder published a scalar 0, which broke a Demux behind it.
+  `compiled_runner.size_sampled_outputs` records the output shapes first.
 
 ## Risks
 

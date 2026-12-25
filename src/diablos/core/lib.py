@@ -961,6 +961,19 @@ class DSim:
         """
         return self.engine.check_compilability(self.engine.active_blocks_list or root_blocks)
 
+    def _discard_compiled_error(self):
+        """Forget why the compiled run failed before the interpreter takes over.
+
+        The outcome of the run is now the interpreter's: a leftover
+        ``error_msg`` would report a run that completes as failed. The reason
+        stays in ``engine.last_solver_diagnostics`` and in the log.
+        """
+        logger.warning(
+            "Compiled run failed (%s); continuing with the interpreter.",
+            self.engine.error_msg or "solver failure",
+        )
+        self.error_msg = ""
+
     def execution_batch(self, progress_cb=None, cancel_cb=None, defer_plots=False) -> None:
         """Run the entire simulation as fast as possible.
 
@@ -1038,6 +1051,7 @@ class DSim:
                     logger.warning(f"Failed to record run history: {e}")
 
                 return
+            self._discard_compiled_error()
 
         logger.info("System not fully compilable. Using Interpreter Mode.")
         self.last_solver_type = "Standard (Interpreter)"
@@ -1165,6 +1179,7 @@ class DSim:
                     self.execution_initialized = False
                     return (True, "")
                 # Fall through to interpreter if compiled fails
+                self._discard_compiled_error()
 
             # Interpreter mode
             steps = 0

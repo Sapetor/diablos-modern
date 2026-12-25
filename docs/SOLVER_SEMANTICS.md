@@ -182,8 +182,11 @@ onto the output grid (`compiled_runner.sample_schedule`) -- so they are
 *breakpoints* of the segmented solve, not located events:
 `zero_crossing.solve_with_events` ends a segment exactly at each instant, runs
 the updates, and restarts at the same `t` with the same `y`. At an instant the
-due blocks update in dataflow order (`system_compiler._sample_update_order`:
-a block after every sampled block that feeds it through direct-feedthrough
+due strictly proper blocks (D = 0, and `Integrator`) first latch their outputs,
+which depend on their states alone, so a digital loop closed through a discrete
+plant reads `y[k]` and not the `y[k-1]` held before the instant. Then the due
+blocks update in dataflow order (`system_compiler._sample_update_order`: a
+block after every sampled block that feeds it through direct-feedthrough
 blocks), with the diagram re-evaluated before each one, so a DiscreteTF behind
 a ZOH latches the fresh sample (the interpreter's rule in section 4.2). The
 update calls the block's own `execute()` on a run-local copy of its params, so
@@ -204,7 +207,10 @@ user's Subsystem keep `effective_sample_time = -1`
 (`tests/regression/test_subsystem_inherited_rates.py`).
 
 What still sends the diagram to the interpreter: a sampled block whose rate
-stays unresolved; and `FirstOrderHold` and `RateTransition`, which run every
+stays unresolved; two or more sampled blocks that feed each other through
+direct-feedthrough blocks only (`system_compiler.sampled_cycle`), because no
+block of such a loop can update first and the compiled result would depend on
+the order in which the blocks are listed; and `FirstOrderHold` and `RateTransition`, which run every
 solver step with `sampling_time = -1` and sample on their own parameter
 (`input_sample_time`, `output_sample_time`): FOH outputs a ramp extrapolated
 between samples rather than a held value, and RateTransition's `Average` mode
@@ -500,7 +506,9 @@ named by its path, e.g. `Subsystem4/discretetranfn2`. Three places surface it:
 
 Failures *inside* the compiled run (as opposed to a refusal to compile) are
 recorded in the diagnostics `failure_stage` field: `"initialize"`,
-`"compilability"`, `"solve"` or `"exception"`.
+`"compilability"`, `"solve"` or `"exception"`. The interpreter then runs the
+diagram, and the run succeeds or fails by its result; the compiled error is
+logged as a warning.
 
 ### 6.4 Run diagnostics
 

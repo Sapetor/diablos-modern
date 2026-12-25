@@ -11,7 +11,7 @@ from diablos.core.simulation.block import DBlock
 from diablos.core.simulation.connection import DLine
 from diablos.core.i18n import tr
 from diablos.core.workspace import Workspace
-from diablos.core.engine.system_compiler import SystemCompiler
+from diablos.core.engine.system_compiler import SystemCompiler, sampled_cycle
 from diablos.core.engine.flattener import Flattener
 from diablos.core.engine.solver_diagnostics import build_diagnostics, format_diagnostics_for_log
 from diablos.core.engine.zero_crossing import DEFAULT_MAX_EVENTS
@@ -1465,6 +1465,17 @@ class SimulationEngine:
                 f"transport delay: the fixed-step {method} setting keeps the interpreter"
             )
             return False
+        # The wiring is known only for the flattened blocks (and unresolved
+        # parameters would have failed initialization).
+        if self.compiler.last_has_discrete and blocks is self.active_blocks_list:
+            loop = sampled_cycle(blocks, self.active_line_list)
+            if loop:
+                first = next(b for b in blocks if b.name == loop[0])
+                self.compiler.last_incompatibility = (
+                    f"{first.name} ({first.block_fn}): sampled blocks feed each other "
+                    f"without a delay: {', '.join(loop)}"
+                )
+                return False
         return True
 
     def get_compile_fallback_reason(self) -> Optional[str]:

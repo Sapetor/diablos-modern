@@ -829,8 +829,10 @@ class PythonCodeGenerator:
         A sampled block updates after every sampled block that feeds it
         directly or through direct-feedthrough blocks, so it latches the
         feeder's fresh sample. A path through a strictly-proper state block
-        carries no instantaneous dependency. A cycle is refused: the compiled
-        path keeps an arbitrary order there.
+        carries no instantaneous dependency. A cycle is refused. That includes
+        a loop closed through a strictly proper *sampled* block, which the
+        compiled path does run: it latches those outputs before the updates,
+        and the script does not.
         """
         names = {b.name for b in sampled}
         consumers: Dict[str, set] = {b.name: set() for b in self._blocks}

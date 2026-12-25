@@ -32,6 +32,7 @@ from diablos.core.engine.compiler_kernels.discrete import (
     DISCRETE_FNS,
     is_sampled_block,
     prepare_sampled_run,
+    publish_output,
     sample_update,
 )
 from diablos.core.engine.solver_diagnostics import (
@@ -505,6 +506,37 @@ def sample_schedule(sampled, t_span, t_eval):
     return np.asarray(merged)
 
 
+def size_sampled_outputs(model_func, sampled, t0, y0):
+    """Record the shape of every sampled output on ``holder["blank"]``.
+
+    Until its first sample a holder has no value, and the diagram evaluated at
+    that point would hand a scalar 0 to the consumers of a vector signal (a
+    Demux splits it into empty slices). This takes the t0 sample once,
+    evaluating for each block only what feeds it, so nothing downstream of an
+    unsampled holder runs; zeros of the resulting shapes stand in from then
+    on. The holders are reset afterwards.
+
+    A block that fails here fails again, and is reported, at the t0 sample of
+    the solve itself.
+    """
+    y0 = np.asarray(y0, dtype=float)
+    for holder in sampled:
+        holder["blank"] = None
+    try:
+        for holder in sampled:
+            if holder["strictly_proper"]:
+                publish_output(holder, t0)
+        for holder in sampled:
+            sample_update(holder, t0, model_func.evaluate_only(t0, y0, holder["upstream"]))
+        for holder in sampled:
+            holder["blank"] = {port: np.zeros_like(v) for port, v in holder["mode"].items()}
+    except Exception:  # noqa: BLE001 - only sizes are lost
+        logger.debug("Could not size the sampled outputs at t0", exc_info=True)
+    finally:
+        for holder in sampled:
+            holder["reset"](holder)
+
+
 def seed_initial_states(model_func, executors, t0, y0, sampled=()):
     """``y0`` with the slots that depend on t0 signals filled in.
 
@@ -546,7 +578,10 @@ def make_sample_hook(model_func, sampled, t_span):
     Returns whether any block was due (False at a breakpoint that only bounds
     a transport delay's segments).
 
-    Blocks update in ``sampled`` order (feeders first, see
+    Strictly proper blocks latch their outputs first: y[k] is a function of
+    the state alone, and a digital loop that closes through one must read y[k],
+    not the y[k-1] held since the previous instant. Then all blocks update in
+    ``sampled`` order (feeders first, see
     ``system_compiler._sample_update_order``) and the diagram is re-evaluated
     before each one, so a block downstream of a ZOH latches the ZOH's fresh
     sample, not the one it held over the previous period.
@@ -558,13 +593,14 @@ def make_sample_hook(model_func, sampled, t_span):
         return abs(t - round(t / ts) * ts) <= tol
 
     def on_breakpoint(t, y):
-        fired = False
-        for holder in sampled:
-            if due(holder, t):
-                _dy, signals = model_func.evaluate(t, y)
-                sample_update(holder, t, signals)
-                fired = True
-        return fired
+        hits = [holder for holder in sampled if due(holder, t)]
+        for holder in hits:
+            if holder["strictly_proper"]:
+                publish_output(holder, t)
+        for holder in hits:
+            _dy, signals = model_func.evaluate(t, y)
+            sample_update(holder, t, signals)
+        return bool(hits)
 
     return on_breakpoint
 
@@ -732,6 +768,7 @@ def run_compiled_simulation(
             delays.reset(float(t_span[0]), dt, float(t_span[1]) - float(t_span[0]))
         sampled = list(getattr(model_func, "sampled", None) or [])
         prepare_sampled_run(sampled)
+        size_sampled_outputs(model_func, sampled, float(t_span[0]), y0)
         y0 = seed_initial_states(
             model_func,
             getattr(engine.compiler, "block_executors", {}),

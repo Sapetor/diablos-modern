@@ -161,6 +161,17 @@ so flat tests cannot detect this.
 `engine.active_blocks_list`, and test each such reader with the block inside a
 Subsystem.
 
+### Widening a Gate Exposes the Path Behind It (December 2026)
+
+**Problem**: once the check above accepted nested inherited rates, purely
+digital loops gave wrong values with no warning, and a Demux behind a sampled
+vector failed the run. Both defects already affected the flat drawing. The new
+tests only closed the loop through a continuous plant, which hides them.
+
+**Lesson**: when more diagrams reach the compiled path, compare it with the
+interpreter or a hand recursion on loops made of sampled blocks only, on vector
+signals, and with the blocks grouped in different ways.
+
 ---
 
 ## Block Parameter Naming

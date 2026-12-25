@@ -433,3 +433,260 @@ class TestDiagramAndCache:
         t, third = _run(dsim, 1.0, 0.1)
         _assert_hybrid(dsim)
         _assert_staircase(t, third["y"], period=0.1)
+
+
+# ------------------------------------------- loops closed through sampled blocks
+
+
+def _digital_loop(kind):
+    """A unit-step loop whose only dynamics are sampled, dt = 0.05.
+
+    "pi and state space": Sum -> PI (0.1) -> x+ = .6x + u, y = .4x -> Sum.
+    "hold, pi and plant": Sum -> ZOH (0.2) -> PI -> 0.4/(z - 0.6) -> Sum.
+    "hold and gain": Sum -> ZOH (0.1) -> 0.5/(z - 0.5) -> Gain 0.5 -> Sum.
+    """
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=2.0, sim_dt=0.05)
+
+    def discrete(num, den, x, ts=0.0):
+        params = {"numerator": num, "denominator": den, "sampling_time": ts}
+        return b.add_block("DiscreteTranFn", x, 100, name=f"d{x}", params=params)
+
+    r = b.add_block("Step", 100, 100, name="r", params={"value": 1.0, "delay": 0.25, "type": "up"})
+    e = b.add_block("Sum", 250, 100, name="e", params={"sign": "+-"}, in_ports=2)
+    if kind == "pi and state space":
+        plant = {"A": [[0.6]], "B": [[1.0]], "C": [[0.4]], "D": [[0.0]], "sampling_time": 0.0}
+        chain = [
+            discrete([1.0, -0.6], [1.0, -1.0], 400, ts=0.1),
+            b.add_block("DiscreteStateSpace", 550, 100, name="p", params=plant),
+        ]
+        out = chain[-1]
+    elif kind == "hold, pi and plant":
+        chain = [
+            b.add_block("ZeroOrderHold", 400, 100, name="z", params={"sampling_time": 0.2}),
+            discrete([1.2, -0.8], [1.0, -1.0], 550),
+            discrete([0.4], [1.0, -0.6], 700),
+        ]
+        out = chain[-1]
+    else:
+        chain = [
+            b.add_block("ZeroOrderHold", 400, 100, name="z", params={"sampling_time": 0.1}),
+            discrete([0.5], [1.0, -0.5], 550),
+            b.add_block("Gain", 700, 100, name="g", params={"gain": 0.5}),
+        ]
+        out = chain[1]
+    sc = b.add_block("Scope", 850, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    b.connect(r, 0, e, 0)
+    for src, dst in zip([e] + chain, chain):
+        b.connect(src, 0, dst, 0)
+    b.connect(chain[-1], 0, e, 1)
+    b.connect(out, 0, sc, 0)
+    return b
+
+
+def _digital_loop_values(kind, t):
+    """y of :func:`_digital_loop` at the times ``t``, from its difference equations."""
+    period, gain, b0, b1, a, c = {
+        "pi and state space": (0.1, 1.0, 1.0, -0.6, 0.6, 0.4),
+        "hold, pi and plant": (0.2, 1.0, 1.2, -0.8, 0.6, 0.4),
+        "hold and gain": (0.1, 0.5, None, None, 0.5, 0.5),
+    }[kind]
+    x = u = e_prev = 0.0
+    ys = []
+    for k in range(int(round(t[-1] / period)) + 1):
+        y = c * x
+        e = (1.0 if k * period >= 0.25 else 0.0) - gain * y
+        u = e if b0 is None else b0 * e + b1 * e_prev + u
+        e_prev = e
+        x = a * x + u
+        ys.append(y)
+    return np.array(ys)[np.floor(t / period + 1e-9).astype(int)]
+
+
+def _feedthrough_cycle():
+    """ZOH -> PID (inherits) -> (s + 2)/(s + 1) -> ZOH: no block in the loop delays."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+    r = b.add_block("Step", 100, 100, name="r", params={"value": 1.0, "delay": 0.1, "type": "up"})
+    z = b.add_block("ZeroOrderHold", 250, 200, name="z", params={"sampling_time": 0.1})
+    gains = {"Kp": 0.5, "Ki": 0.4, "Kd": 0.0, "sampling_time": 0.0}
+    p = b.add_block("PID", 400, 100, name="p", params=gains, in_ports=2)
+    tf = {"numerator": [1.0, 2.0], "denominator": [1.0, 1.0]}
+    g = b.add_block("TranFn", 550, 100, name="g", params=tf)
+    sc = b.add_block("Scope", 700, 100, name="sc", params={"labels": "y"}, in_ports=1, out_ports=0)
+    b.connect(r, 0, p, 0)
+    b.connect(z, 0, p, 1)
+    b.connect(p, 0, g, 0)
+    b.connect(g, 0, z, 0)
+    b.connect(g, 0, sc, 0)
+    return b
+
+
+SAMPLED_FNS = ("ZeroOrderHold", "DiscreteTranFn", "DiscreteStateSpace", "PID")
+
+
+def _wrap_sampled(dsim, grouping):
+    sampled = [b for b in dsim.blocks_list if b.block_fn in SAMPLED_FNS]
+    if grouping == "first inside":
+        _wrap(dsim, sampled[0])
+    elif grouping == "last inside":
+        _wrap(dsim, sampled[-1])
+    elif grouping == "all inside":
+        _wrap(dsim, *sampled)
+    elif grouping == "one each, nested":
+        for block in sampled:
+            _wrap(dsim, _wrap(dsim, block))
+    else:
+        assert grouping == "flat"
+
+
+LOOP_GROUPINGS = ["flat", "first inside", "last inside", "all inside", "one each, nested"]
+
+
+@pytest.mark.regression
+class TestLoopThroughSampledBlocksOnly:
+    """The strictly proper block's y[k] is latched before any block samples.
+
+    Its output used to appear only at its own update, so the first block of the
+    loop sampled y[k-1] and the loop carried one extra period of delay.
+    """
+
+    @pytest.mark.parametrize("solver", ["RK45", "RK4"])
+    @pytest.mark.parametrize("grouping", LOOP_GROUPINGS)
+    @pytest.mark.parametrize("kind", ["pi and state space", "hold, pi and plant", "hold and gain"])
+    def test_matches_the_difference_equations(self, qapp, tmp_path, kind, grouping, solver):
+        dsim = _load(_digital_loop(kind), tmp_path)
+        _wrap_sampled(dsim, grouping)
+        dsim.solver_method = solver
+        t, sig = _run(dsim, 2.0, 0.05)
+        _assert_hybrid(dsim, "scipy+hybrid" if solver == "RK45" else "fixed_step+hybrid")
+        expected = _digital_loop_values(kind, t)
+        assert np.max(expected) > 0.5
+        np.testing.assert_allclose(sig["y"], expected, rtol=0, atol=1e-12)
+
+    @pytest.mark.parametrize("grouping", LOOP_GROUPINGS)
+    def test_a_loop_without_delay_keeps_the_interpreter(self, qapp, tmp_path, grouping):
+        """No update order exists, and the compiled answer used to depend on
+        which block came first in the list, i.e. on the grouping."""
+        dsim = _load(_feedthrough_cycle(), tmp_path)
+        _wrap_sampled(dsim, grouping)
+        _, sig = _run(dsim, 1.0, 0.05)
+        assert _backend(dsim) is None
+        reason = dsim.engine.get_compile_fallback_reason()
+        assert "feed each other without a delay" in reason
+        assert "zeroorderhold" in reason and "pid" in reason
+
+        reference = _load(_feedthrough_cycle(), tmp_path)
+        reference.use_fast_solver = False
+        _, expected = _run(reference, 1.0, 0.05)
+        assert np.max(np.abs(expected["y"])) > 0.5
+        np.testing.assert_allclose(sig["y"], expected["y"], rtol=0, atol=1e-12)
+
+
+# --------------------------------------------------------------- vector signals
+
+
+def _vector_chain(consumer):
+    """Mux(Sine, Ramp) -> ZOH(0.1) -> 2x2 system, inherited rate -> Demux -> consumer.
+
+    A Hysteresis -> ZOH(0.1) branch shares the diagram: its relay starts high.
+    """
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+    sine = {"amplitude": 1.0, "omega": 3.0, "init_angle": 0.4}
+    s1 = b.add_block("Sine", 100, 50, name="s1", params=sine)
+    s2 = b.add_block("Ramp", 100, 150, name="s2", params={"slope": 1.0, "delay": 0.0})
+    m = b.add_block("Mux", 250, 100, name="m", in_ports=2)
+    z = b.add_block("ZeroOrderHold", 400, 100, name="z", params={"sampling_time": 0.1})
+    eye, zero = [[1.0, 0.0], [0.0, 1.0]], [[0.0, 0.0], [0.0, 0.0]]
+    system = {"A": [[0.5, 0.1], [0.0, 0.3]], "B": eye, "C": eye, "D": zero, "sampling_time": 0.0}
+    d = b.add_block("DiscreteStateSpace", 550, 100, name="d", params=system)
+    x = b.add_block("Demux", 700, 100, name="x", params={"output_shape": 1}, out_ports=2)
+    if consumer == "Sum":
+        c = b.add_block("Sum", 850, 100, name="c", params={"sign": "++"}, in_ports=2)
+    else:
+        c = b.add_block("Mux", 850, 100, name="c", in_ports=2)
+    f = b.add_block("Gain", 1000, 100, name="f", params={"gain": 1.0})
+    sc = b.add_block("Scope", 1150, 100, name="sc", in_ports=1, out_ports=0)
+    k = b.add_block("Constant", 100, 300, name="k", params={"value": 1.0})
+    relay = {"upper": 0.5, "lower": -0.5, "high": 2.0, "low": -2.0}
+    h = b.add_block("Hysteresis", 250, 300, name="h", params=relay)
+    zh = b.add_block("ZeroOrderHold", 400, 300, name="zh", params={"sampling_time": 0.1})
+    sh = b.add_block(
+        "Scope", 550, 300, name="sh", params={"labels": "relay"}, in_ports=1, out_ports=0
+    )
+    for src, sp, dst, dp in [
+        (s1, 0, m, 0),
+        (s2, 0, m, 1),
+        (m, 0, z, 0),
+        (z, 0, d, 0),
+        (d, 0, x, 0),
+        (x, 0, c, 0),
+        (x, 1, c, 1),
+        (c, 0, f, 0),
+        (f, 0, sc, 0),
+        (k, 0, h, 0),
+        (h, 0, zh, 0),
+        (zh, 0, sh, 0),
+    ]:
+        b.connect(src, sp, dst, dp)
+    return b
+
+
+@pytest.mark.regression
+class TestVectorSampledSignals:
+    """Before its first sample a holder used to publish a scalar 0, which a
+    Demux behind it split into empty slices; the compiled run then failed."""
+
+    @pytest.mark.parametrize("consumer", ["Sum", "Mux"])
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_demux_behind_a_sampled_vector(self, qapp, tmp_path, consumer, nested):
+        dsim = _load(_vector_chain(consumer), tmp_path)
+        if nested:
+            _wrap(dsim, _by_fn(dsim, "DiscreteStateSpace")[0])
+        t, sig = _run(dsim, 1.0, 0.05)
+        _assert_hybrid(dsim)
+
+        A, x, rows = np.array([[0.5, 0.1], [0.0, 0.3]]), np.zeros(2), []
+        for k in range(11):
+            rows.append(x)
+            x = A @ x + np.array([np.sin(3.0 * 0.1 * k + 0.4), 0.1 * k])
+        expected = np.array(rows)[np.floor(t / 0.1 + 1e-9).astype(int)]
+        np.testing.assert_allclose(sig.pop("relay"), 2.0, rtol=0, atol=0)
+        got = np.array(list(sig.values())).T
+        if consumer == "Sum":
+            expected = expected.sum(axis=1, keepdims=True)
+        np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12)
+
+
+@pytest.mark.regression
+class TestInterpreterRescuesAFailedCompiledRun:
+    """The compiled run's error must not mark the completed interpreter run as failed."""
+
+    @staticmethod
+    def _failing(dsim, monkeypatch):
+        def fail(*args, **kwargs):
+            dsim.engine.compiled_run_cancelled = False
+            dsim.engine.error_msg = "Compiled simulation failed: ValueError: boom"
+            return False
+
+        monkeypatch.setattr(dsim.engine, "run_compiled_simulation", fail)
+
+    def test_headless_run(self, qapp, tmp_path, monkeypatch):
+        dsim = _load(_staircase(), tmp_path)
+        self._failing(dsim, monkeypatch)
+        t, sig = _run(dsim, 1.0, 0.1)  # asserts success
+        assert dsim.error_msg == ""
+        _assert_staircase(t, sig["y"])
+
+    def test_batch_run(self, qapp, tmp_path, monkeypatch):
+        dsim = _load(_staircase(), tmp_path)
+        self._failing(dsim, monkeypatch)
+        dsim.sim_time, dsim.sim_dt = 1.0, 0.1
+        assert dsim.execution_init(ask=False), dsim.error_msg
+        dsim.execution_batch(defer_plots=True)
+        assert dsim.last_solver_type == "Standard (Interpreter)"
+        assert dsim.error_msg == ""  # the GUI reports a failed run when this is set
