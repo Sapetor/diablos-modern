@@ -122,8 +122,8 @@ branches (see git log). Still open, both architectural:
   - **Publish to PyPI** from the tagged release flow (needs a PyPI project and
     a trusted-publisher token); README/python-api docs install from git until
     then.
-  - Drop the legacy `lib/icons/*.png` lookup in `core/simulation/menu_block.py`
-    (no such files are tracked) once nothing calls it.
+  - Done 2026-11-23 with stage 3b (`576b74f`): the legacy `lib/icons/*.png`
+    lookup is gone from `core/simulation/menu_block.py`.
 - [ ] **Experiments: disk-backed traces and resumable runs.** Streaming
   statistics, `keep_traces` and process-pool `workers` are done (2026-10-29,
   `src/diablos/core/analysis/streaming.py`, `parallel.py`). Still open: write kept traces to
