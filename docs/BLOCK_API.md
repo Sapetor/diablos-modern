@@ -108,6 +108,7 @@ Recognised keys:
 | `advanced` | `True` files the parameter under the "Advanced" group. |
 | `group` | Explicit property-panel group name. |
 | `no_slider` | Suppress the slider for a float parameter. |
+| `show_if_missing` | `True` for a parameter added to an existing block: the property panel offers its default for a block from a file saved without it. The file's parameters change only when the user edits it. |
 
 **The property editor picks its widget from the Python type of the current
 *value*, not from `type`** (`src/diablos/gui/widgets/property_editor.py`): `bool` →

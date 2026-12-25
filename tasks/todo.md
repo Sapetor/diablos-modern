@@ -146,9 +146,19 @@ palette sideways shift, test isolation from the real QSettings store,
   declaration or a discrete rate keep the interpreter, with a reason
   (`src/diablos/core/engine/user_states.py`, `docs/BLOCK_API.md` section 7).
   Test: `tests/regression/test_user_state_kernel.py`.
-- [ ] **Event-triggered state reset** — zero-crossing detection locates
-  switching instants but a block cannot yet reset an integrator state at the
-  event (needed for bouncing-ball / impact examples).
+- [x] **Event-triggered state reset** (2026-12-25). `Integrator` parameters
+  `reset` (`none`/`rising`/`falling`/`either`) and `reset_to`
+  (`init_conds`/`input`) add a `reset` port and an `x0` port. The compiled path
+  resets at the located edge (`EventSpec.state_reset`, `_StateResets` in
+  `src/diablos/core/engine/zero_crossing.py`); the interpreter resets at the
+  next step. Accumulating impacts stop the run with an error that names the
+  block and the time. Linearization, trim, symbolic extraction and the Python
+  export refuse. Example: `examples/bouncing_ball.diablos`. Test:
+  `tests/regression/test_integrator_reset.py`.
+- [ ] **Compiled `Step` ignores its `type`.** `build_step`
+  (`src/diablos/core/engine/compiler_kernels/sources.py`) runs `down`, `pulse`
+  and `constant` as an up step at `delay`; the interpreter honours them. Found
+  while testing pulse triggers for the state reset.
 - [x] **pyqtgraph teardown segfault** in the Linearize & Analyze window
   (2026-10-10). `LinearizationResultWindow` now deletes itself on close and
   tears its plots down first in `closeEvent` (`PlotWidget.close()` takes the

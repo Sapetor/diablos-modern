@@ -163,6 +163,16 @@ Parameters:
   interpreted solver only; the compiled solver integrates the whole
   diagram with the method from Simulation settings.
 
+Reset (parameter `reset`, default `none`):
+- `rising`, `falling` or `either` adds a scalar reset port. On that edge the
+  state jumps to the initial condition, or to the x0 port when `reset_to` is
+  `input`.
+- The compiled solver locates the edge and resets there. The interpreter sees
+  the edge at the next time step, so its reset time has an error of up to one
+  step.
+- x0 is read just before the reset: a Gain of -0.8 on the block's own output
+  reverses a velocity at an impact.
+
 Usage:
 Fundamental block for building dynamic system models.
 
@@ -173,8 +183,10 @@ Fundamental block for building dynamic system models.
 | `method` | string | `SOLVE_IVP` | Integration method, applied by the interpreted solver only. The compiled (fast) solver assembles the whole diagram into one ODE system and integrates it with the solver method set in Simulation settings, which offers Euler and RK4 as well. |
 | `ivp_method` | string | `RK45` | scipy ODE solver used when Method is SOLVE_IVP |
 | `sampling_time` | float | `-1.0` | Sample time (-1=continuous, 0=inherited, >0=discrete) |
+| `reset` | string | `none` | Reset the state on an edge of the reset input. rising: from zero or negative to positive. falling: from positive to zero or negative. Any setting but none adds the reset port. |
+| `reset_to` | string | `init_conds` | Value the state takes at a reset: the initial condition, or the x0 input port. |
 
-**Ports**: 1 In, 1 Out
+**Ports**: 1 In, 1 Out (2 or 3 In with a reset)
 
 ---
 
