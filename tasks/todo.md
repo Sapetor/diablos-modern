@@ -123,9 +123,11 @@ branches (see git log). Still open, both architectural:
     (no such files are tracked) once nothing calls it.
 - [ ] **Experiments: disk-backed traces and resumable runs.** Streaming
   statistics, `keep_traces` and process-pool `workers` are done (2026-10-29,
-  `src/diablos/core/analysis/streaming.py`, `parallel.py`). Still open: write kept traces to
-  memmap/`.npz` (exact chunked percentiles), and checkpoint the accumulator +
-  next run index keyed by a hash of diagram/seed/settings. (The process pool
+  `src/diablos/core/analysis/streaming.py`, `parallel.py`). Disk-backed traces are done
+  (2026-12-25, `trace_dir=`, `trace_store.py`, `experiment_storage.py`; tests in
+  `tests/unit/test_disk_traces.py`; Python API only, no GUI option). Still open:
+  checkpoint the accumulator + next run index keyed by a hash of
+  diagram/seed/settings. (The process pool
   inside a PyInstaller bundle is now checked: `DiaBloS self-test` runs a
   2-worker ensemble, verified on a local macOS arm64 build 2026-10-29 and run
   on every release build by `tools/smoke_test_bundle.sh`.)

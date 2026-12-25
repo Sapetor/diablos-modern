@@ -154,6 +154,44 @@ statistics -- mean, std, min/max and per-run metrics, without the percentile
 bands, which need every trace. The result dictionaries are the ones the Analysis windows show;
 [Analysis & Experiments](analysis.md) describes them.
 
+### Traces on disk
+
+To keep every trace and the exact percentile bands of a study that does not fit
+in memory, pass `trace_dir` to `monte_carlo` or to a 1-D `sweep`:
+
+```python
+import numpy as np
+
+ens = sim.monte_carlo(2000, seed=1, trace_dir="study1")
+runs = ens["signals"]["x"]["runs"]                 # reads study1/traces.npy on demand
+runs[0], runs[:, 100]                              # one run, one instant (ndarrays)
+ens["signals"]["x"]["p95"]                         # same values as without trace_dir
+
+data = np.load("study1/traces.npy", mmap_mode="r") # shape (runs, signals, samples)
+data[:, 0]                                         # signals are in the order of traces.json
+```
+
+- Each run is written to the folder as it finishes, and the percentiles are
+  computed from the file in pieces of at most 16 MiB. All results, for any
+  `workers`, are bit-identical to those of the default in-memory mode.
+- `runs` (`traces` for a sweep) can be indexed like a 2-D array. For arithmetic
+  take a slice first, or `np.asarray(runs)`, which loads the whole matrix. It
+  reads the file each time, so it stops working when the file is deleted.
+- `traces.json` lists the `signals`, the `timeline` and `row_index`, the run
+  index of each row (failed Monte Carlo runs have no row; failed sweep points
+  have a row of NaN).
+- `traces.npy` exists only for a complete experiment. While it runs, the file is
+  `traces.npy.part`, which `np.load` rejects. A cancelled run keeps that file,
+  because its partial result reads from it. A run that raises an exception
+  deletes it.
+- A folder that already holds one of these files raises `FileExistsError` before
+  the first run. Use one folder per experiment. Nothing is written outside it.
+- With `keep_traces=K`, only the sampled runs are written and the percentiles
+  stay `None`. `trace_dir` with `keep_traces=False` or with a 2-D sweep, which
+  keeps no traces, raises `ValueError`.
+- On Windows, a file opened with `mmap_mode="r"` cannot be deleted until that
+  array is released. `runs` keeps no file open.
+
 ## Errors
 
 | Raised | When |
@@ -161,6 +199,7 @@ bands, which need every trace. The result dictionaries are the ones the Analysis
 | `FileNotFoundError` | `load` of a missing file |
 | `diablos.api.SimulationError` | the diagram will not load, or a run fails (the message says why) |
 | `KeyError` | an unknown block, parameter or signal name |
+| `FileExistsError` | `trace_dir` already holds the traces of an experiment |
 | `ValueError` | bad arguments, or `linearize` on a diagram that does not compile or has no states in the selected mode |
 
 ## Notes
