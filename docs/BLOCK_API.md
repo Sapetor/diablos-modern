@@ -102,7 +102,7 @@ Recognised keys:
 | `default` | **Required** in a spec dict. The value a new block starts with. |
 | `type` | Documentation token. Values in use: `float`, `int`, `bool`, `string`, `list`, `array`, `vector`, `matrix`, `choice`, `any`. |
 | `doc` | Tooltip text. Written in English and translated at *display* time. |
-| `choices` / `options` | List of allowed values → renders a combo box. |
+| `choices` / `options` | List of allowed values → renders a combo box. A value from the list is never replaced by a workspace variable or mask parameter of the same name. |
 | `range` | `(min, max)` pair → renders a slider (floats) or bounds a spin box (ints). |
 | `accepts_array` | `True` for a float parameter that also accepts `[1, 2, 3]`. |
 | `advanced` | `True` files the parameter under the "Advanced" group. |

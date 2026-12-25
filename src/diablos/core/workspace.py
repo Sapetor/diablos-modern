@@ -20,11 +20,37 @@ import ast
 import copy
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from diablos.core.safe_eval import safe_expr
 
 logger = logging.getLogger(__name__)
+
+
+def option_keys(block: Any, names: Iterable[str]) -> Tuple[str, ...]:
+    """Parameters set to one of their own options that is also in ``names``.
+
+    A parameter with a fixed list of options (``options`` or ``choices`` in the
+    block's ``params``) holds a setting, not an expression. ``names`` are the
+    variables in scope; one called ``none`` must not replace the option
+    ``none``. The result is the ``keep`` argument of ``Workspace.resolve_params``
+    and ``masks.resolve_params_in_scope``.
+    """
+    params = getattr(block, "params", None) or {}
+    clashing = [k for k, v in params.items() if isinstance(v, str) and v in names]
+    if not clashing:
+        return ()
+    declared = getattr(getattr(block, "block_instance", None), "params", None)
+    if not isinstance(declared, dict):
+        return ()
+    kept = []
+    for key in clashing:
+        meta = declared.get(key)
+        if isinstance(meta, dict):
+            options = meta.get("choices") or meta.get("options") or ()
+            if params[key] in options:
+                kept.append(key)
+    return tuple(kept)
 
 
 class Workspace:
@@ -101,13 +127,16 @@ class Workspace:
         """Get the value of a variable."""
         return self.variables.get(name)
 
-    def resolve_params(self, params):
+    def resolve_params(self, params, keep=()):
         """
         Resolve parameters in a dictionary.
         Returns a new dictionary with strings resolved to values where possible.
+        The keys in ``keep`` are copied as they are (see :func:`option_keys`).
         """
         resolved = params.copy()
         for key, value in params.items():
+            if key in keep:
+                continue
             if isinstance(value, str):
                 # Check if it's a direct variable match
                 if value in self.variables:
@@ -128,6 +157,10 @@ class Workspace:
                 pass
 
         return resolved
+
+    def resolve_block_params(self, block):
+        """``block.params`` resolved, except a parameter set to one of its own options."""
+        return self.resolve_params(block.params, keep=option_keys(block, self.variables))
 
     def set_variable(self, name, value):
         """Set or update a variable."""

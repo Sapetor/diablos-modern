@@ -416,7 +416,7 @@ def _resolved_params(
             from diablos.core.workspace import Workspace
 
             workspace = Workspace()
-        return dict(workspace.resolve_params(params))
+        return dict(workspace.resolve_block_params(block))
     except Exception as exc:  # noqa: BLE001 - workspace is optional for export
         # Falling through silently used to bake the *unresolved* value (the
         # variable name, e.g. gain = "Kp") into the exported script, which then

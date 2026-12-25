@@ -190,7 +190,7 @@ class BaseAnalyzer:
         workspace = getattr(getattr(canvas, "dsim", None), "workspace", None)
         if workspace is None:
             return params
-        return workspace.resolve_params(params)
+        return workspace.resolve_block_params(block)
 
     def _unsupported(self, reason):
         """Record and log why no LTI model could be extracted; return None."""

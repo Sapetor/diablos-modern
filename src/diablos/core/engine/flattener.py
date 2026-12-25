@@ -4,6 +4,7 @@ import re
 
 from diablos.core.masks import child_scope_for, resolve_params_in_scope
 from diablos.core.simulation.connection import DLine
+from diablos.core.workspace import option_keys
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +134,9 @@ class Flattener:
                 new_b.name = full_name
                 # No mask in scope -> params dict is returned as-is, so
                 # mask-free diagrams flatten exactly as before.
-                new_b.params = resolve_params_in_scope(new_b.params, scope)
+                new_b.params = resolve_params_in_scope(
+                    new_b.params, scope, keep=option_keys(new_b, scope or ())
+                )
                 # Store hierarchy path for debugging/inspector
                 new_b.hierarchy_path = prefix[:-1] if prefix else ""
 

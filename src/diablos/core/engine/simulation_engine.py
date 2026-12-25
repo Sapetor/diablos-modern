@@ -740,7 +740,7 @@ class SimulationEngine:
             # a blanket copy here would clobber the state the block owns.
             push_down_internal_params(block)
             return
-        block.exec_params = workspace_manager.resolve_params(block.params)
+        block.exec_params = workspace_manager.resolve_block_params(block)
         # Copy internal parameters (those starting with '_')
         block.exec_params.update({k: v for k, v in block.params.items() if k.startswith("_")})
         block.exec_params["dtime"] = step
@@ -1132,7 +1132,7 @@ class SimulationEngine:
         for block in self.model.blocks_list:
             # Resolve parameters against the diagram workspace
             logger.debug(f"Block {block.name}: params before resolve = {block.params}")
-            block.exec_params = workspace_manager.resolve_params(block.params)
+            block.exec_params = workspace_manager.resolve_block_params(block)
             logger.debug(f"Block {block.name}: exec_params after resolve = {block.exec_params}")
 
             # Copy internal parameters that start with '_'
