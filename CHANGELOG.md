@@ -8,6 +8,7 @@ All notable changes to DiaBloS will be documented in this file.
 - Linearize single-rate digital controllers and continuous plants together. Inspect discrete poles, frequency responses and sample-by-sample responses, and retain the sample period in exported models.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
+- Export diagrams with a constant TransportDelay, or a sampled Integrator set to RK4, as standalone Python scripts. The scripts reproduce the fast solver's result. Loops of sampled blocks with no continuous plant are still refused, and the message now names the blocks in the loop and the reason.
 
 ## [1.2.0] - 2026-12-14
 

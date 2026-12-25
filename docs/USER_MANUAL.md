@@ -443,6 +443,14 @@ DiscreteStateSpace, and TranFn / StateSpace / PID / Integrator / Deriv given a
 `sampling_time` (or inheriting one). The script runs them as the fast solver
 does: integration stops exactly at every sample instant, the blocks' difference
 equations update there (feeders first), and their outputs hold in between.
+A sampled Integrator set to `RK4` takes one of its four stages per sample, in
+the app and in the script, so it advances by one sample time every four samples;
+the export logs a warning. Pick `FWD_EULER` or `TUSTIN` to integrate over
+elapsed time.
+
+A constant `TransportDelay` exports too when the solver is adaptive: the script
+stops at every multiple of the delay and reads the recorded history of the
+input, as the fast solver does.
 
 Subsystems are flattened first, so a diagram built from these blocks inside
 subsystems still exports.
@@ -455,9 +463,13 @@ the offending blocks:
   Field families, `MathFunction` (arbitrary user expressions), and
   `RateLimiter`
 - a `sampling_time` on a block that cannot be sampled (a Gain, say), a
-  sampled block with no rate to run at, a sampled Integrator set to `RK4`, and
-  sampled blocks that feed each other through direct-feedthrough blocks with
-  no continuous state between them
+  sampled block with no rate to run at, and sampled blocks that feed each other
+  through direct-feedthrough blocks with no continuous state between them: the
+  fast solver closes such a loop one sample period late, so there is no correct
+  compiled run to reproduce
+- a `TransportDelay` with a delay of zero or less, or under the fixed-step
+  `Euler` / `RK4` settings (both run on the interpreter), and
+  `VariableTransportDelay`
 - zero-crossing events: the script does not locate switching instants, so on
   a diagram with a Saturation or a Step inside a loop it agrees with the fast
   solver to solver tolerance rather than exactly

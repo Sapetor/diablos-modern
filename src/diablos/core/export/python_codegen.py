@@ -32,6 +32,11 @@ difference equations, transcribed from their ``execute()``, feeders first and
 each on a fresh evaluation (``make_sample_hook``); the Scope replay shows the
 value held at every output time.
 
+A constant TransportDelay follows the compiled path's method of steps
+(``src/diablos/core/engine/compiled_delays.py``): inside ``evaluate`` it is a read of
+recorded history, ``simulate`` also stops at every ``k * tau``, and after each
+segment ``_record_segment`` stores the delayed inputs as a cubic spline.
+
 Discontinuities follow the compiled path's zero-crossing events
 (``src/diablos/core/engine/zero_crossing.py``): a Step edge or Ramp start is a time event
 the engine stops its adaptive solver on, so the script integrates piecewise
@@ -64,7 +69,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import signal as _scipy_signal
 
+from diablos.blocks.integrator import resolve_method
 from diablos.core.engine.block_names import canonical_fn
+from diablos.core.engine.compiled_delays import DELAY_FNS, NODES_PER_DT
 from diablos.core.engine.compiled_runner import resolve_solver_method
 from diablos.core.engine.compiled_loops import order_units
 from diablos.core.engine.compiler_kernels.discrete import DISCRETE_FNS, RATED_FNS
@@ -73,7 +80,7 @@ from diablos.core.engine.sample_times import (
     declared_sample_time,
     propagate_sample_times,
 )
-from diablos.core.engine.topo import kahn_topological_order
+from diablos.core.engine.topo import cyclic_components, kahn_topological_order
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +179,13 @@ SUPPORTED_BLOCK_NAMES = (
     "Sum",
     "Terminator",
     "TranFn",
+    "TransportDelay (positive delay, adaptive solver)",
     "ZeroOrderHold",
 )
 
-#: Integrator methods a sampled Integrator can be exported with: one update
-#: per sample instant. RK4 takes its four stages on four successive calls.
-_SAMPLED_INTEGRATOR_METHODS = ("FWD_EULER", "BWD_EULER", "TUSTIN", "SOLVE_IVP")
+#: Integrator methods a sampled Integrator can be exported with: one call per
+#: sample instant. RK4 takes one of its four stages on each call.
+_SAMPLED_INTEGRATOR_METHODS = ("FWD_EULER", "BWD_EULER", "TUSTIN", "SOLVE_IVP", "RK4")
 
 _FIXED_STEP_METHODS = ("Euler", "RK4")
 _SCIPY_METHODS = ("RK45", "RK23", "DOP853", "Radau", "BDF", "LSODA")
@@ -338,6 +346,7 @@ class _Block:
         "port_vars",
         "rate",
         "sampled",
+        "delay_index",
     )
 
     def __init__(self, obj: Any, params: Dict[str, Any]):
@@ -358,6 +367,12 @@ class _Block:
         self.port_vars: Dict[int, str] = {}  # output port -> variable name
         self.rate = -1.0  # resolved sample time (> 0 = discrete rate)
         self.sampled = False  # runs as a sampled holder (see SAMPLED_FNS)
+        self.delay_index: Optional[int] = None  # row of _DELAYS (transport delays)
+
+    @property
+    def is_delay(self) -> bool:
+        """A transport delay: inside the RHS, a read of recorded history."""
+        return self.fn in DELAY_FNS
 
     @property
     def title(self) -> str:
@@ -520,6 +535,8 @@ class PythonCodeGenerator:
         self._n_states = 0
         self._x0: List[float] = []
         self._sampled: List[_Block] = []
+        self._delays: List[_Block] = []
+        self._delay_rows: List[Tuple[_Block, str, str]] = []  # (block, tau, initial)
         self._dstate_init: Dict[str, str] = {}
         self._sampled_src: List[str] = []
         # Discontinuities the compiled path turns into zero-crossing events
@@ -657,6 +674,12 @@ class PythonCodeGenerator:
         bad: List[Tuple[str, str, str]] = []
         for blk in self._blocks:
             fn = blk.fn
+            if blk.is_delay:
+                # The compiled path ignores any (inherited) rate on a delay.
+                reason = self._delay_refusal(blk)
+                if reason:
+                    bad.append((blk.name, blk.raw_fn, reason))
+                continue
             if fn not in SUPPORTED_FNS and fn not in SAMPLED_FNS:
                 bad.append((blk.name, blk.raw_fn, "block type is not supported by the exporter"))
                 continue
@@ -687,20 +710,45 @@ class PythonCodeGenerator:
             elif (
                 blk.rate > 0
                 and fn == "Integrator"
-                and blk.params.get("method", "SOLVE_IVP") not in _SAMPLED_INTEGRATOR_METHODS
+                and self._integrator_method(blk) not in _SAMPLED_INTEGRATOR_METHODS
             ):
                 bad.append(
                     (
                         blk.name,
                         blk.raw_fn,
-                        "a sampled Integrator needs method FWD_EULER, BWD_EULER, TUSTIN "
-                        "or SOLVE_IVP",
+                        "a sampled Integrator needs method "
+                        + ", ".join(_SAMPLED_INTEGRATOR_METHODS),
                     )
                 )
             else:
                 blk.sampled = blk.rate > 0
         if bad:
             raise CodegenUnsupportedError(bad)
+        self._delays = [b for b in self._blocks if b.is_delay]
+
+    @staticmethod
+    def _integrator_method(blk: _Block) -> str:
+        """The Integrator's own method, legacy "RK45" spelling resolved to RK4."""
+        return resolve_method(blk.params.get("method", "SOLVE_IVP"))
+
+    def _delay_refusal(self, blk: _Block) -> str:
+        """Why a TransportDelay cannot be exported ("" when it can).
+
+        The same two cases the compiled path leaves to the interpreter
+        (``SystemCompiler`` / ``SimulationEngine.check_compilability``).
+        """
+        try:
+            tau = float(blk.params.get("delay_time", 0.1))
+        except (TypeError, ValueError):
+            return "its delay_time is not a number"
+        if not tau > 0:
+            return "its delay is not positive, so it would read its own input"
+        if self.solver in _FIXED_STEP_METHODS:
+            return (
+                "a transport delay needs an adaptive solver such as RK45; the app runs it "
+                "on the interpreter under the fixed-step {} setting".format(self.solver)
+            )
+        return ""
 
     # -- state allocation (mirrors SystemCompiler.compile_system, section 2) --
 
@@ -779,10 +827,11 @@ class PythonCodeGenerator:
                 self._dstate_init[blk.name] = '{{"x": {}}}'.format(_array_literal(x0))
             elif fn == "Integrator":
                 mem = np.atleast_1d(np.array(params.get("init_conds", 0.0), dtype=float))
-                self._dstate_init[blk.name] = (
-                    '{{"mem": {m}, "out": {m}, "prev": np.zeros({n})}}'.format(
-                        m=_array_literal(mem.ravel()), n=mem.size
-                    )
+                extra = '"prev": np.zeros({})'.format(mem.size)
+                if self._integrator_method(blk) == "RK4":
+                    extra = '"aux": None, "stage": 0, "K": [0.0, 0.0, 0.0, 0.0]'
+                self._dstate_init[blk.name] = '{{"mem": {m}, "out": {m}, {extra}}}'.format(
+                    m=_array_literal(mem.ravel()), extra=extra
                 )
             elif fn == "PID":
                 self._dstate_init[blk.name] = '{"first": True, "int": 0.0, "xd": 0.0, "last": 0.0}'
@@ -828,9 +877,16 @@ class PythonCodeGenerator:
 
         A sampled block updates after every sampled block that feeds it
         directly or through direct-feedthrough blocks, so it latches the
-        feeder's fresh sample. A path through a strictly-proper state block
-        carries no instantaneous dependency. A cycle is refused: the compiled
-        path keeps an arbitrary order there.
+        feeder's fresh sample. A path through a strictly-proper state block or
+        a transport delay carries no instantaneous dependency.
+
+        A cycle is refused, because no exported script could agree with both
+        the compiled run and the diagram. The compiled path keeps its scheduling
+        order there, so whichever block updates first reads the output its
+        in-cycle feeder held *before* the instant: one period late. For a cycle
+        containing a strictly proper block, which has an exact solution (its
+        output at ``k`` depends on its state only), that changes the closed-loop
+        poles; a cycle of feedthrough blocks only has no delay to break it.
         """
         names = {b.name for b in sampled}
         consumers: Dict[str, set] = {b.name: set() for b in self._blocks}
@@ -848,7 +904,9 @@ class PythonCodeGenerator:
                 if name in names:
                     if name != start:
                         preds[name].add(start)
-                elif not self._is_d0_state(self._by_name[name]):
+                elif not self._is_d0_state(self._by_name[name]) and (
+                    not self._by_name[name].is_delay
+                ):
                     stack.extend(consumers[name])
         ordered: List[_Block] = []
         while True:
@@ -861,14 +919,36 @@ class PythonCodeGenerator:
             for deps in preds.values():
                 deps -= {b.name for b in ready}
         if preds:
+            # ``preds`` also holds blocks downstream of a cycle; name its members.
+            left = [b.name for b in sampled if b.name in preds]
+            succ = {n: [m for m in left if n in preds[m]] for n in left}
             raise CodegenUnsupportedError(
                 [
-                    (b.name, b.raw_fn, "sampled blocks feed each other without a delay")
-                    for b in sampled
-                    if b.name in preds
+                    (name, self._by_name[name].raw_fn, self._cycle_reason(cycle))
+                    for cycle in cyclic_components(left, succ)
+                    for name in cycle
                 ]
             )
         return ordered
+
+    def _cycle_reason(self, cycle: List[str]) -> str:
+        """Why sampled blocks forming a same-instant loop are refused."""
+        reason = "sampled blocks feed each other at the same instant ({}), and ".format(
+            ", ".join(cycle)
+        )
+        if any(self._holds_state_only(self._by_name[name]) for name in cycle):
+            return reason + (
+                "the fast solver closes that loop one sample period late, so there is no "
+                "correct compiled run for the script to reproduce"
+            )
+        return reason + "none of them delays its input, so the loop has no defined update order"
+
+    @staticmethod
+    def _holds_state_only(blk: _Block) -> bool:
+        """True when a sampled block's output at ``k`` depends on its state only."""
+        if blk.fn == "Integrator":
+            return True
+        return blk.matrices is not None and not np.any(blk.matrices[3] != 0)
 
     @staticmethod
     def _init_conds(params: Dict[str, Any], n: int) -> List[float]:
@@ -897,8 +977,8 @@ class PythonCodeGenerator:
         adjacency: Dict[str, List[str]] = {b.name: [] for b in self._blocks}
         for line in self._lines:
             dst = self._by_name[line.dstblock]
-            if self._is_d0_state(dst) or dst.sampled:
-                continue  # not a feedthrough edge: output is known from x / held
+            if self._is_d0_state(dst) or dst.sampled or dst.is_delay:
+                continue  # not a feedthrough edge: output known from x / held / history
             adjacency[line.srcblock].append(dst.name)
 
         order_names, cyclic = kahn_topological_order(
@@ -910,8 +990,9 @@ class PythonCodeGenerator:
         # (src/diablos/core/engine/compiled_loops.py); ``cyclic`` also holds the blocks
         # downstream of a loop, which order_units places after it.
         ordered = [self._by_name[n] for n in order_names + cyclic]
-        # A sampled block only reads its held output inside the RHS: a source.
-        sources = [b for b in ordered if b.fn in SOURCE_FNS or b.sampled]
+        # A sampled block only reads its held output inside the RHS, a transport
+        # delay only its recorded history: both are sources there.
+        sources = [b for b in ordered if b.fn in SOURCE_FNS or b.sampled or b.is_delay]
         source_names = {b.name for b in sources}
         d0_state = [b for b in ordered if self._is_d0_state(b)]
         d0_names = {b.name for b in d0_state}
@@ -968,7 +1049,7 @@ class PythonCodeGenerator:
         # 2. Sources.
         out.append("")
         out.append("    # --- Sources ---")
-        sources = [b for b in order if b.fn in SOURCE_FNS or b.sampled]
+        sources = [b for b in order if b.fn in SOURCE_FNS or b.sampled or b.is_delay]
         if not sources:
             out.append("    # (none)")
         for blk in sources:
@@ -1203,6 +1284,25 @@ class PythonCodeGenerator:
             )
         ]
 
+    # transport delay --------------------------------------------------------
+
+    def _emit_transportdelay(self, blk: _Block) -> List[str]:
+        """Mirrors ``compiled_delays.build_delay``: a read of recorded history.
+
+        ``_DELAYS`` rows are built by :meth:`_delay_source`, once every input
+        variable name is allocated.
+        """
+        blk.delay_index = len(self._delay_rows)
+        tau = self._num_const(blk, "delay_time", blk.params.get("delay_time", 0.1), "delay [s]")
+        initial = self._num_const(
+            blk,
+            "initial_value",
+            blk.params.get("initial_value", 0.0),
+            "output until the delay has elapsed",
+        )
+        self._delay_rows.append((blk, tau, initial))
+        return ["    {} = _delayed({}, t - {})".format(blk.var, blk.delay_index, tau)]
+
     # routing ---------------------------------------------------------------
 
     def _emit_mux(self, blk: _Block) -> List[str]:
@@ -1413,11 +1513,37 @@ class PythonCodeGenerator:
             "]",
             "",
             "",
+        ]
+        src += self._instants_source() + [
+            "",
+            "",
+            "def sample_hook(t, x, tol):",
+            '    """Update every sampled block due at ``t`` and record the held values."""',
+            "    for ts, update in SAMPLED:",
+            "        if abs(t - round(t / ts) * ts) <= tol:",
+            "            update(t, evaluate(t, x)[1])",
+            "    HELD_HISTORY.append((t, dict(_HELD)))",
+        ]
+        return src
+
+    def _instants_source(self) -> List[str]:
+        """``sample_instants``: where the solve stops, as ``sample_schedule``."""
+        what, periods = "Every k*Ts", "ts, _ in SAMPLED"
+        if self._delays:
+            taus = "[tau for _, tau, _, _ in _DELAYS]"
+            if self._sampled:
+                what, periods = (
+                    "Every k*Ts and k*tau",
+                    "ts in [ts for ts, _ in SAMPLED] + " + taus,
+                )
+            else:
+                what, periods = "Every k*tau", "ts in " + taus
+        return [
             "def sample_instants(t_end, t_grid):",
-            '    """Every k*Ts in (0, t_end], merged and snapped onto the output grid."""',
+            '    """{} in (0, t_end], merged and snapped onto the output grid."""'.format(what),
             "    tol = 1e-9 * (abs(t_end) or 1.0)",
             "    times = []",
-            "    for ts, _ in SAMPLED:",
+            "    for {}:".format(periods),
             "        k = np.arange(1, int(np.floor(t_end / ts + 1e-9)) + 1)",
             "        times.extend(k * ts)",
             "    merged = []",
@@ -1433,14 +1559,99 @@ class PythonCodeGenerator:
             "        if not merged or t - merged[-1] > tol:",
             "            merged.append(t)",
             "    return np.asarray(merged)",
+        ]
+
+    def _delay_source(self) -> List[str]:
+        """Recorded inputs of the delays, transcribed from ``DelayHistory``."""
+        src = [
+            "# (block, delay tau, output until tau has elapsed, input signal). The solve",
+            "# stops at every k*tau, so t - tau always falls in a finished segment. After",
+            "# each segment the delayed inputs are stored as a cubic spline through the",
+            "# solver's dense output; _delayed() reads it back.",
+            "_DELAYS = [",
+        ]
+        for blk, tau, initial in self._delay_rows:
+            source = self._input_expr(blk, 0)
+            src.append(
+                '    ("{}", {}, {}, {}),'.format(
+                    blk.var, tau, initial, '"{}"'.format(source) if source else "None"
+                )
+            )
+        src += [
+            "]",
+            "_HISTORY = {}",
             "",
             "",
-            "def sample_hook(t, x, tol):",
-            '    """Update every sampled block due at ``t`` and record the held values."""',
-            "    for ts, update in SAMPLED:",
-            "        if abs(t - round(t / ts) * ts) <= tol:",
-            "            update(t, evaluate(t, x)[1])",
-            "    HELD_HISTORY.append((t, dict(_HELD)))",
+            "def _reset_delays(t_end, dt):",
+            '    """Back to the start of a run: no history recorded yet."""',
+            "    _HISTORY.update(starts=[], ends=[], segments=[], slices=None, last=(None, None))",
+            "    _HISTORY.update(tol=1e-9 * (abs(t_end) or 1.0), dt=dt)",
+            "",
+            "",
+            "_reset_delays(T_END, DT)",
+            "",
+            "",
+            "def _record_segment(dense):",
+            '    """Store the delayed inputs over the segment ``dense`` interpolates."""',
+            "    ts = np.asarray(dense.ts, dtype=float)",
+            "    if ts.size < 2 or ts[-1] <= ts[0]:",
+            "        return",
+            "    nodes = []",
+            "    for a, b in zip(ts[:-1], ts[1:]):",
+            '        n = max({n}, int(np.ceil({n} * (b - a) / _HISTORY["dt"])))'.format(
+                n=NODES_PER_DT
+            ),
+            "        nodes.append(a + (b - a) * np.arange(n) / n)",
+            "    # The last node sits just inside the segment: a source that jumps at its",
+            "    # end already reads the new value there, and the spline would ring.",
+            "    inside = max(1e-9 * (ts[-1] - ts[-2]), 4 * np.spacing(abs(ts[-1])))",
+            "    nodes = np.unique(np.concatenate(nodes + [[ts[-1] - inside]]))",
+            "    states = np.atleast_2d(dense(nodes))",
+            "    rows = []",
+            "    for j, t in enumerate(nodes):",
+            "        signals = evaluate(float(t), states[:, j])[1]",
+            "        parts = [",
+            "            np.ravel(np.asarray(signals[key] if key else 0.0, dtype=float))",
+            "            for _, _, _, key in _DELAYS",
+            "        ]",
+            '        if _HISTORY["slices"] is None:',
+            "            stops = np.cumsum([p.size for p in parts])",
+            '            _HISTORY["slices"] = [slice(e - p.size, e) for p, e in zip(parts, stops)]',
+            "        rows.append(np.concatenate(parts))",
+            '    _HISTORY["segments"].append(',
+            "        rows[0] if len(rows) < 2 else CubicSpline(nodes, np.asarray(rows), axis=0)",
+            "    )",
+        ]
+        if self._segments_at_switches:
+            src += [
+                "    start = float(ts[0])",
+                "    # Exactly tau after a source switches, the delay still gives the value",
+                "    # before the jump (DiaBloS restarts its solver 1e-11 of the run later).",
+                '    if any(abs(start - t) <= _HISTORY["tol"] for t in SWITCH_TIMES):',
+                '        start += 1e-2 * _HISTORY["tol"]',
+                '    _HISTORY["starts"].append(start)',
+            ]
+        else:
+            src += ['    _HISTORY["starts"].append(float(ts[0]))']
+        src += [
+            '    _HISTORY["ends"].append(float(ts[-1]))',
+            '    _HISTORY["last"] = (None, None)',
+            "",
+            "",
+            "def _delayed(i, q):",
+            '    """Input of delay ``i`` at the earlier time ``q`` (its initial value up to 0)."""',
+            '    if q <= _HISTORY["tol"]:',
+            "        return np.atleast_1d(float(_DELAYS[i][2]))",
+            '    if _HISTORY["last"][0] != q:',
+            '        starts, ends = _HISTORY["starts"], _HISTORY["ends"]',
+            "        j = bisect_right(starts, q) - 1",
+            '        if j < 0 or q > ends[j] + _HISTORY["tol"]:',
+            '            raise RuntimeError("delay history read at t={:.6g}, not integrated yet".format(q))',
+            '        row = _HISTORY["segments"][j]',
+            "        if not isinstance(row, np.ndarray):",
+            "            row = row(min(max(q, starts[j]), ends[j]))",
+            '        _HISTORY["last"] = (q, row)',
+            '    return np.array(_HISTORY["last"][1][_HISTORY["slices"][i]], dtype=float)',
         ]
         return src
 
@@ -1481,10 +1692,12 @@ class PythonCodeGenerator:
             ]
         elif fn == "Integrator":
             ts = self._rate_const(blk)
-            method = blk.params.get("method", "SOLVE_IVP")
+            method = self._integrator_method(blk)
             src = self._signal_ref(blk, 0)
             if src is None:
                 raise CodegenError("{} has no input".format(blk.title))
+            if self._integrator_method(blk) == "RK4":
+                return head + self._emit_sampled_rk4(blk, ts, src)
             step = {
                 "FWD_EULER": "{ts} * u",
                 "SOLVE_IVP": "{ts} * u",
@@ -1531,6 +1744,49 @@ class PythonCodeGenerator:
         else:  # pragma: no cover - _check_supported admits nothing else
             raise CodegenError("No sampled emitter for {}".format(blk.raw_fn))
         return head + body
+
+    def _emit_sampled_rk4(self, blk: _Block, ts: str, src: str) -> List[str]:
+        """src/diablos/blocks/integrator.py, method RK4, called once per sample.
+
+        The block takes one Runge-Kutta stage per call and holds the stage
+        state in between, so its integral moves by one Ts every four samples.
+        The app does the same on both solvers; the warning says so because the
+        result is not the integral of the input over elapsed time.
+        """
+        message = (
+            "{}: a sampled Integrator with method RK4 takes one of its four stages per "
+            "sample, so in the app and in the exported script it advances by one sample "
+            "time every four samples; use FWD_EULER or TUSTIN to integrate over elapsed "
+            "time.".format(blk.title)
+        )
+        logger.warning(message)
+        self.warnings.append(message)
+        v = blk.var
+        return [
+            '    s = _DSTATE["{}"]'.format(v),
+            "    u = np.atleast_1d(np.asarray({}, dtype=float)).copy()".format(src),
+            "    # method RK4: one stage per sample, holding the stage state in between, so",
+            "    # the integral advances by one Ts every four samples (as DiaBloS runs it).",
+            '    stage = s["stage"]',
+            '    held = s["aux"] if stage else s["out"]',
+            '    if s["mem"].shape != u.shape:',
+            '        if s["mem"].size != 1:',
+            '            raise RuntimeError("{}: input dimension mismatch")'.format(blk.name),
+            '        s["mem"] = np.full(u.shape, s["mem"].item())',
+            '    s["K"][stage] = {} * u'.format(ts),
+            '    k1, k2, k3, k4 = s["K"]',
+            "    if stage == 0:",
+            '        s["aux"] = s["mem"] + 0.5 * k1',
+            "    elif stage == 1:",
+            '        s["aux"] = s["mem"] + 0.5 * k2',
+            "    elif stage == 2:",
+            '        s["aux"] = s["mem"] + k3',
+            "    else:",
+            '        s["mem"] = s["mem"] + (1 / 6) * (k1 + 2 * k2 + 2 * k3 + k4)',
+            '        s["out"] = s["mem"].copy()',
+            '    s["stage"] = (stage + 1) % 4',
+            '    _HELD["{}"] = np.array(held, dtype=float)'.format(v),
+        ]
 
     def _emit_sampled_pid(self, blk: _Block) -> List[str]:
         """src/diablos/blocks/pid.py at a sample instant: backward-Euler filter, Ts steps."""
@@ -1649,6 +1905,9 @@ class PythonCodeGenerator:
         if self._sampled:
             add("Sampled blocks hold their output between sample instants; the solver")
             add("stops exactly at each instant, where their difference equations run.")
+        if self._delays:
+            add("Transport delays read their input's recorded history; the solver also")
+            add("stops at every multiple of each delay (method of steps).")
         add("Requires numpy and scipy; matplotlib is only needed for the plots.")
         add("")
         add("Usage:")
@@ -1668,9 +1927,13 @@ class PythonCodeGenerator:
         add("import argparse")
         add("import os")
         add("import sys")
+        if self._delays:
+            add("from bisect import bisect_right")
         add("")
         add("import numpy as np")
         add("from scipy.integrate import solve_ivp")
+        if self._delays:
+            add("from scipy.interpolate import CubicSpline")
         add("")
         add("")
         add("# ==========================================================================")
@@ -1751,6 +2014,17 @@ class PythonCodeGenerator:
         add("    return evaluate(t, x)[0]")
         add("")
         add("")
+        if self._delays:
+            add("# ==========================================================================")
+            add("# Transport delays")
+            add("# ==========================================================================")
+            add("")
+            add("")
+            out.extend(self._delay_source())
+            if not self._sampled:
+                out.extend(["", ""] + self._instants_source())
+            add("")
+            add("")
         if self._sampled_src:
             add("# ==========================================================================")
             add("# Sampled blocks")
@@ -1935,20 +2209,32 @@ class PythonCodeGenerator:
         ]
 
     def _hybrid_simulate_source(self) -> List[str]:
-        """simulate() for a diagram with sampled blocks (the compiled hybrid path).
+        """simulate() for sampled blocks or transport delays (the compiled hybrid path).
 
         Adaptive methods: one ``solve_ivp`` per interval between sample
         instants, as ``zero_crossing.solve_with_events`` does with breakpoints;
         Euler/RK4: the output grid plus every instant, as
         ``solve_fixed_step_with_breakpoints``. Either way ``sample_hook`` runs
-        at t = 0 and at each instant, on the state reached there.
+        at t = 0 and at each instant, on the state reached there. Transport
+        delays (adaptive methods only) add every ``k * tau`` to the instants and
+        record each finished segment before the updates at its end.
         """
         src = [
             "def simulate(t_end=T_END, dt=DT):",
             '    """Integrate the diagram; returns (t, x_hist) with x_hist shape (n_states, n).',
             "",
-            "    Integration stops at every sample instant, where the sampled blocks",
-            "    update; HELD_HISTORY records what they held from then on.",
+        ]
+        if self._sampled:
+            src += [
+                "    Integration stops at every sample instant, where the sampled blocks",
+                "    update; HELD_HISTORY records what they held from then on.",
+            ]
+        if self._delays:
+            src += [
+                "    Integration stops at every multiple of each delay; the delayed inputs",
+                "    of the finished segment are recorded before the next one starts.",
+            ]
+        src += [
             '    """',
             "    t_grid = np.arange(0.0, t_end + dt, dt)",
             "    t_grid = t_grid[t_grid <= t_end + 1e-12]",
@@ -1962,14 +2248,24 @@ class PythonCodeGenerator:
                 "    instants = switch_times(t_end, also=instants)",
             ]
         src += [
-            "    reset_sampled()",
-            "    x = X0.copy()",
-            "    sample_hook(0.0, x, tol)",
-            "    x_hist = np.zeros((X0.size, len(t_grid)))",
-            "    if X0.size == 0:",
-            "        for t_hit in instants:",
-            "            sample_hook(t_hit, x, tol)",
-            "        return t_grid, x_hist",
+            *(["    reset_sampled()"] if self._sampled else []),
+            *(["    _reset_delays(t_end, dt)"] if self._delays else []),
+            "    x = X0.copy()"
+            if self._n_states or not self._delays
+            else "    x = np.zeros(1)  # no states: a constant dummy gives segments to record",
+            *(["    sample_hook(0.0, x, tol)"] if self._sampled else []),
+        ]
+        if self._delays:
+            src += ["    x_hist = np.zeros((x.size, len(t_grid)))"]
+        else:
+            src += [
+                "    x_hist = np.zeros((X0.size, len(t_grid)))",
+                "    if X0.size == 0:",
+                "        for t_hit in instants:",
+                "            sample_hook(t_hit, x, tol)",
+                "        return t_grid, x_hist",
+            ]
+        src += [
             "    n = len(t_grid)",
             "    idx, t_start = 0, 0.0",
         ]
@@ -2043,25 +2339,27 @@ class PythonCodeGenerator:
             "            method=METHOD,",
             "            rtol=RTOL,",
             "            atol=ATOL{},".format(self._ivp_options()),
+            *(["            dense_output=True,"] if self._delays else []),
             "        )",
             "        if not sol.success:",
             '            raise RuntimeError("solve_ivp failed: " + str(sol.message))',
+            *(["        _record_segment(sol.sol)"] if self._delays else []),
             "        produced = min(sol.t.size, n_grid)",
             "        x_hist[:, idx : idx + produced] = sol.y[:, :produced]",
             "        idx += produced",
             "        if not at_instant:",
             "            break",
             "        x = sol.y[:, -1].copy()",
-            "        sample_hook(seg_end, x, tol)",
+            *(["        sample_hook(seg_end, x, tol)"] if self._sampled else []),
             "        t_start = seg_end",
             "        if seg_end >= t_end:",
             "            break",
-            "    return t_grid, x_hist",
+            "    return t_grid, x_hist[: X0.size]" if self._delays else "    return t_grid, x_hist",
         ]
         return src
 
     def _simulate_source(self) -> List[str]:
-        if self._sampled:
+        if self._sampled or self._delays:
             return self._hybrid_simulate_source()
         src = [
             "def simulate(t_end=T_END, dt=DT):",
@@ -2196,13 +2494,27 @@ class PythonCodeGenerator:
                 "    for i, ti in enumerate(t_grid):",
                 "        _, signals = evaluate(ti, x_hist[:, i])",
             ]
+        row = "np.concatenate(parts) if parts else np.zeros(1)"
         src += [
             "        for spec, buf in zip(SCOPES, buffers):",
             "            parts = [",
             "                np.atleast_1d(np.asarray(signals[key] if key else 0.0, dtype=float)).ravel()",
             '                for key in spec["sources"]',
             "            ]",
-            "            buf.append(np.concatenate(parts) if parts else np.zeros(1))",
+        ]
+        if self._delays:
+            src += [
+                "            row = {}".format(row),
+                "            if buf and row.size != buf[0].size:",
+                "                # A delayed vector starts as its scalar initial value: keep the",
+                "                # first width, padding or truncating, as the DiaBloS Scope does.",
+                "                n = min(row.size, buf[0].size)",
+                "                row = np.concatenate([row[:n], np.zeros(buf[0].size - n)])",
+                "            buf.append(row)",
+            ]
+        else:
+            src += ["            buf.append({})".format(row)]
+        src += [
             "    results = []",
             "    taken = set()",
             "    for spec, buf in zip(SCOPES, buffers):",
