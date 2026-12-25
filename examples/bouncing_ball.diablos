@@ -1,0 +1,414 @@
+{
+    "sim_data": {
+        "wind_width": 1280,
+        "wind_height": 770,
+        "fps": 60,
+        "sim_time": 3.5,
+        "sim_dt": 0.01,
+        "sim_trange": 100,
+        "solver_method": "RK45",
+        "rtol": 1e-09,
+        "atol": 1e-12,
+        "zero_crossing": true
+    },
+    "blocks_data": [
+        {
+            "block_fn": "Constant",
+            "sid": 0,
+            "name": "gravity",
+            "username": "gravity",
+            "coords_left": 60,
+            "coords_top": 190,
+            "coords_width": 50,
+            "coords_height": 40,
+            "coords_height_base": 40,
+            "in_ports": 0,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 0,
+            "io_edit": "none",
+            "fn_name": "constant",
+            "params": {
+                "value": -9.81
+            },
+            "external": false,
+            "flipped": false
+        },
+        {
+            "block_fn": "Integrator",
+            "sid": 1,
+            "name": "velocity",
+            "username": "velocity",
+            "coords_left": 220,
+            "coords_top": 180,
+            "coords_width": 50,
+            "coords_height": 84,
+            "coords_height_base": 40,
+            "in_ports": 3,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 1,
+            "io_edit": "none",
+            "fn_name": "integrator",
+            "params": {
+                "init_conds": 0.0,
+                "method": "SOLVE_IVP",
+                "ivp_method": "RK45",
+                "sampling_time": -1.0,
+                "reset": "falling",
+                "reset_to": "input"
+            },
+            "external": false,
+            "flipped": false
+        },
+        {
+            "block_fn": "Gain",
+            "sid": 2,
+            "name": "restitution",
+            "username": "restitution",
+            "coords_left": 220,
+            "coords_top": 330,
+            "coords_width": 50,
+            "coords_height": 40,
+            "coords_height_base": 40,
+            "in_ports": 1,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 2,
+            "io_edit": "none",
+            "fn_name": "gain",
+            "params": {
+                "gain": -0.8
+            },
+            "external": false,
+            "flipped": true
+        },
+        {
+            "block_fn": "Constant",
+            "sid": 3,
+            "name": "floor",
+            "username": "floor",
+            "coords_left": 400,
+            "coords_top": 400,
+            "coords_width": 50,
+            "coords_height": 40,
+            "coords_height_base": 40,
+            "in_ports": 0,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 0,
+            "io_edit": "none",
+            "fn_name": "constant",
+            "params": {
+                "value": 0.0
+            },
+            "external": false,
+            "flipped": false
+        },
+        {
+            "block_fn": "Integrator",
+            "sid": 4,
+            "name": "position",
+            "username": "position",
+            "coords_left": 520,
+            "coords_top": 180,
+            "coords_width": 50,
+            "coords_height": 84,
+            "coords_height_base": 40,
+            "in_ports": 3,
+            "out_ports": 1,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 1,
+            "io_edit": "none",
+            "fn_name": "integrator",
+            "params": {
+                "init_conds": 1.0,
+                "method": "SOLVE_IVP",
+                "ivp_method": "RK45",
+                "sampling_time": -1.0,
+                "reset": "falling",
+                "reset_to": "input"
+            },
+            "external": false,
+            "flipped": false
+        },
+        {
+            "block_fn": "Scope",
+            "sid": 5,
+            "name": "ball",
+            "username": "ball",
+            "coords_left": 720,
+            "coords_top": 320,
+            "coords_width": 50,
+            "coords_height": 64,
+            "coords_height_base": 40,
+            "in_ports": 2,
+            "out_ports": 0,
+            "dragging": false,
+            "selected": false,
+            "b_color": "#808080",
+            "b_type": 3,
+            "io_edit": "input",
+            "fn_name": "scope",
+            "params": {
+                "labels": "position,velocity",
+                "verify_mode": "auto",
+                "title": "Bouncing ball"
+            },
+            "external": false,
+            "flipped": false
+        }
+    ],
+    "lines_data": [
+        {
+            "name": "Line0",
+            "sid": 0,
+            "srcblock": "gravity",
+            "srcport": 0,
+            "dstblock": "velocity",
+            "dstport": 0,
+            "points": [
+                [
+                    110,
+                    210
+                ],
+                [
+                    220,
+                    200
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line1",
+            "sid": 1,
+            "srcblock": "velocity",
+            "srcport": 0,
+            "dstblock": "position",
+            "dstport": 0,
+            "points": [
+                [
+                    270,
+                    220
+                ],
+                [
+                    520,
+                    200
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line2",
+            "sid": 2,
+            "srcblock": "position",
+            "srcport": 0,
+            "dstblock": "velocity",
+            "dstport": 1,
+            "points": [
+                [
+                    570,
+                    220
+                ],
+                [
+                    590,
+                    220
+                ],
+                [
+                    590,
+                    293
+                ],
+                [
+                    200,
+                    293
+                ],
+                [
+                    200,
+                    220
+                ],
+                [
+                    220,
+                    220
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line3",
+            "sid": 3,
+            "srcblock": "velocity",
+            "srcport": 0,
+            "dstblock": "restitution",
+            "dstport": 0,
+            "points": [
+                [
+                    270,
+                    220
+                ],
+                [
+                    270,
+                    350
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line4",
+            "sid": 4,
+            "srcblock": "restitution",
+            "srcport": 0,
+            "dstblock": "velocity",
+            "dstport": 2,
+            "points": [
+                [
+                    220,
+                    350
+                ],
+                [
+                    220,
+                    240
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line5",
+            "sid": 5,
+            "srcblock": "position",
+            "srcport": 0,
+            "dstblock": "position",
+            "dstport": 1,
+            "points": [
+                [
+                    570,
+                    220
+                ],
+                [
+                    590,
+                    220
+                ],
+                [
+                    590,
+                    293
+                ],
+                [
+                    500,
+                    293
+                ],
+                [
+                    500,
+                    220
+                ],
+                [
+                    520,
+                    220
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line6",
+            "sid": 6,
+            "srcblock": "floor",
+            "srcport": 0,
+            "dstblock": "position",
+            "dstport": 2,
+            "points": [
+                [
+                    450,
+                    420
+                ],
+                [
+                    520,
+                    240
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line7",
+            "sid": 7,
+            "srcblock": "position",
+            "srcport": 0,
+            "dstblock": "ball",
+            "dstport": 0,
+            "points": [
+                [
+                    570,
+                    220
+                ],
+                [
+                    720,
+                    340
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        },
+        {
+            "name": "Line8",
+            "sid": 8,
+            "srcblock": "velocity",
+            "srcport": 0,
+            "dstblock": "ball",
+            "dstport": 1,
+            "points": [
+                [
+                    270,
+                    220
+                ],
+                [
+                    720,
+                    360
+                ]
+            ],
+            "cptr": 0,
+            "selected": false,
+            "modified": false,
+            "routing_mode": "bezier",
+            "auto_routed": false
+        }
+    ],
+    "version": "2.0"
+}

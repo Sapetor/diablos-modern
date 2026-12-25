@@ -36,6 +36,23 @@ and finishes the run with a fixed step instead -- degraded accuracy, never a
 hang (an adaptive solver turned loose on a chattering system does not finish at
 all: with no event to stop at, its error control drives the step toward machine
 precision).
+
+State resets
+------------
+An event with ``state_reset`` jumps the ODE state itself (an Integrator with a
+reset input). Losing one gives a wrong trajectory, so these events get stricter
+rules than a kink does, all kept in :class:`_StateResets`: a failing hook
+raises, an edge that the root finder does not report (a second event at the same
+instant, a trigger that jumps at a ``Step``, at a sample instant or because of
+another reset) is found by comparing the trigger before and after the instant,
+and resets that accumulate (a bouncing ball coming to rest) stop the run with
+:class:`StateResetAccumulationError` instead of continuing without events.
+
+Latches at a jump
+-----------------
+A frozen latch flips at a root inside a segment. A signal that jumps between two
+segments (a state reset, a sample, a source edge) can pass a threshold without a
+root, so :class:`_Latches` derives every latch again from its input there.
 """
 
 import logging
@@ -70,6 +87,33 @@ MIN_SEPARATION_FRACTION = 1e-9
 #: that single step, ~1e-22 of the span.
 RESTART_NUDGE_FRACTION = 1e-11
 
+#: Rounds of resets that may set each other off at one instant.
+RESET_CASCADE_LIMIT = 20
+
+#: Two shrinking intervals between resets of one block, the last one shorter
+#: than this fraction of the span, count as accumulating.
+RESET_ACCUMULATION_FRACTION = 1e-6
+
+#: The same for a trigger that the reset turned around but that did not get
+#: back across zero, as a fraction of the block's longest interval instead.
+RESET_CONTACT_FRACTION = 1e-3
+
+
+class StateResetError(RuntimeError):
+    """A state reset could not be applied, so the compiled run has no valid result.
+
+    ``block`` is the name of the block whose state should have been reset. The
+    runner reports the error and does not fall back to the interpreter.
+    """
+
+    def __init__(self, block: str, message: str):
+        super().__init__(message)
+        self.block = block
+
+
+class StateResetAccumulationError(StateResetError):
+    """Infinitely many state resets in finite time (Zeno behaviour)."""
+
 
 @dataclass
 class EventSpec:
@@ -90,6 +134,11 @@ class EventSpec:
             reconcile a discrete mode with the actual initial condition (a relay
             whose input already sits past a threshold starts latched, not at its
             nominal default).
+        on_jump: Optional ``(t, y, signals, switched) -> bool`` for a discrete
+            mode, run after every instant at which signals may have jumped. It
+            derives the mode from the present input and returns True when that
+            changed it. ``switched`` is True when ``on_event`` has just set the
+            mode and no jump is known to have followed.
         monotonic: True when ``g`` is monotonic in ``t`` and so cannot change
             sign twice inside one step -- a pure time event like a Step edge
             (``t - delay``).  ``solve_ivp`` only compares event signs at
@@ -98,6 +147,12 @@ class EventSpec:
             driver caps the step size when any such event is present.  Marking a
             genuinely monotonic event keeps that cap (and its cost) away from
             diagrams that only have step/ramp edges.
+        state_reset: True when ``on_event`` writes the ODE state ``y`` in place.
+            ``func`` is then a two-level trigger, positive or not positive (an
+            exact zero is not positive), ``direction`` selects its edge, and
+            errors in ``func`` or ``on_event`` stop the run.
+        feedback: Only read for ``state_reset``. False when the trigger does not
+            depend on the block it resets, so the resets cannot accumulate.
     """
 
     block: str
@@ -106,7 +161,10 @@ class EventSpec:
     direction: float = 0.0
     on_event: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     on_start: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
+    on_jump: Optional[Callable[[float, np.ndarray, Dict[str, Any], bool], bool]] = None
     monotonic: bool = False
+    state_reset: bool = False
+    feedback: bool = True
 
     @property
     def name(self) -> str:
@@ -238,8 +296,15 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
 
     def _event(t, y, _spec=spec, _cache=cache):
         try:
-            return float(_spec.func(t, y, _cache.signals(t, y)))
-        except Exception:  # noqa: BLE001 - an event must never break a solve
+            value = float(_spec.func(t, y, _cache.signals(t, y)))
+            if _spec.state_reset and value == 0.0:
+                # Zero belongs to the "not positive" level. scipy would count
+                # a segment that starts at zero as crossing both ways.
+                return -np.finfo(float).tiny
+            return value
+        except Exception as e:  # noqa: BLE001 - an event must never break a solve
+            if _spec.state_reset:
+                raise _reset_failure(_spec, t, e) from e
             logger.debug("Event %s failed to evaluate at t=%s", _spec.name, t, exc_info=True)
             # A constant keeps the sign flat so no spurious crossing is seen.
             return 1.0
@@ -247,6 +312,277 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
     _event.terminal = True
     _event.direction = float(spec.direction)
     return _event
+
+
+def _reset_failure(spec: EventSpec, t: float, error: Exception) -> StateResetError:
+    return StateResetError(
+        spec.block, "state reset of {} failed at t={:.9g} s: {}".format(spec.block, t, error)
+    )
+
+
+def _includes(specs, spec: EventSpec) -> bool:
+    """Whether ``spec`` itself (not an equal one) is in ``specs``."""
+    return any(spec is other for other in specs)
+
+
+class _Latches:
+    """The frozen latches of one run, re-derived where the signals jump."""
+
+    def __init__(self, specs: List[EventSpec], cache: "_SignalCache"):
+        # Execution order, so a latch that feeds another one settles first.
+        self._specs = [spec for spec in specs if spec.on_jump is not None]
+        self._cache = cache
+
+    def settle(self, t: float, y, switched=()) -> List[EventSpec]:
+        """Run the ``on_jump`` hooks at ``(t, y)``; return the specs whose mode changed.
+
+        ``switched`` are the specs that fired at this instant.
+        """
+        changed = []
+        for spec in self._specs:
+            try:
+                signals = self._cache.signals(t, y)
+                if spec.on_jump(t, y, signals, _includes(switched, spec)):
+                    changed.append(spec)
+                    self._cache.invalidate()
+            except Exception:  # noqa: BLE001 - a latch update must not abort the run
+                logger.debug("Latch %s could not be updated at t=%s", spec.name, t, exc_info=True)
+        return changed
+
+
+class _StateResets:
+    """Edge bookkeeping for the ``state_reset`` events of one run.
+
+    The root finder locates a trigger that crosses zero *inside* a segment. It
+    cannot see a level change that falls between two segments, and segments are
+    split wherever the diagram jumps. So the trigger levels are compared on
+    both sides of every split, and an unreported edge gets its reset there.
+    """
+
+    def __init__(self, specs: List[EventSpec], cache: "_SignalCache", span: float, latches=None):
+        self._specs = specs
+        self._cache = cache
+        self._latches = latches or _Latches([], cache)
+        self._span = span
+        # Reset times per (spec, trigger level after the edge).
+        self._times: Dict[Tuple[int, bool], List[float]] = {}
+        self._longest: Dict[Tuple[int, bool], float] = {}
+
+    def levels(self, t: float, y) -> List[bool]:
+        """Whether each trigger is positive at ``(t, y)``."""
+        out = []
+        for spec in self._specs:
+            try:
+                out.append(float(spec.func(t, y, self._cache.signals(t, y))) > 0.0)
+            except Exception as e:  # noqa: BLE001 - reported with the block's name
+                raise _reset_failure(spec, t, e) from e
+        return out
+
+    def edges(self, before: List[bool], after: List[bool]) -> List[EventSpec]:
+        """Specs whose trigger edge lies between two level snapshots."""
+        return [
+            spec
+            for spec, was, now in zip(self._specs, before, after)
+            if was != now and (spec.direction == 0 or (spec.direction > 0) == now)
+        ]
+
+    def after_sample(self, fired, before, after, sampled) -> List[EventSpec]:
+        """Resets due when a sample was taken at the same instant as a root.
+
+        ``after`` are the levels past the root with the old samples, ``sampled``
+        with the new ones. An edge that the new samples take back is not an
+        edge; one that they cause is.
+        """
+        taken_back = [
+            spec
+            for spec, was, old, new in zip(self._specs, before, after, sampled)
+            if old != was and new == was
+        ]
+        kept = [s for s in fired if s.state_reset and not _includes(taken_back, s)]
+        return kept + [s for s in self.edges(before, sampled) if not _includes(kept, s)]
+
+    def settle(
+        self, before: List[bool], t: float, y, switched=()
+    ) -> Tuple[np.ndarray, List[EventSpec]]:
+        """Apply the resets set off by a jump from the ``before`` levels to ``(t, y)``.
+
+        Each round's resets may move latches and other triggers, so this repeats
+        until no trigger has an edge. Returns the settled state and every spec
+        applied, latches included. ``switched`` is for :meth:`_Latches.settle`.
+        """
+        y = np.array(y, dtype=float)
+        applied: List[EventSpec] = []
+        for _ in range(RESET_CASCADE_LIMIT):
+            applied.extend(self._latches.settle(t, y, switched))
+            now = self.levels(t, y)
+            hit = self.edges(before, now)
+            if not hit:
+                return y, applied
+            _apply_discrete_updates(hit, t, y, self._cache)
+            applied.extend(hit)
+            before, switched = now, ()
+        names = ", ".join(sorted({spec.block for spec in hit}))
+        raise StateResetAccumulationError(
+            hit[0].block,
+            "state resets of {} set each other off without end at t={:.9g} s".format(names, t),
+        )
+
+    def _held(self, before, fired, levels) -> List[Tuple[int, bool]]:
+        """``(index, fired level)`` of the fired specs whose trigger stayed on that level."""
+        out = []
+        for i, spec in enumerate(self._specs):
+            if _includes(fired, spec):
+                level = spec.direction > 0 if spec.direction else not before[i]
+                if levels[i] == level:
+                    out.append((i, level))
+        return out
+
+    def check_accumulation(self, t_event: float, before, fired, t: float, y) -> None:
+        """Raise when the resets of a fired spec accumulate at ``t_event``.
+
+        A trigger that is still on its fired side after the reset has either
+        been left there on purpose or was not brought back because the reset is
+        smaller than the rounding error of the state. In the second case the
+        next edge is never seen. Two shrinking intervals between edges of the
+        same sign, far below the span, identify it. A trigger that does not
+        depend on the reset (``feedback`` False) cannot accumulate, whatever
+        its edges look like.
+        """
+        for i, spec in enumerate(self._specs):
+            if _includes(fired, spec):
+                level = spec.direction > 0 if spec.direction else not before[i]
+                times = self._times.setdefault((i, level), [])
+                times.append(t_event)
+                del times[:-3]
+                if len(times) > 1:
+                    longest = self._longest.get((i, level), 0.0)
+                    self._longest[i, level] = max(longest, times[-1] - times[-2])
+        limit = RESET_ACCUMULATION_FRACTION * self._span
+        for i, level in self._held(before, fired, self.levels(t, y)):
+            if self._shrinking(i, level) < limit:
+                raise self.accumulation_error(t_event, [self._specs[i]])
+
+    def check_contact(self, model_func, t_event: float, before, fired, points) -> None:
+        """Raise when a reset turned a trigger around that then stays on its fired side.
+
+        This is the end of an accumulation in which the rebound got smaller than
+        the solver can resolve while the intervals were still long compared with
+        the span. ``points`` are ``(t, y)`` just before the reset, just after it
+        and at the restart. The trigger is either where it was before the reset
+        (only its rate changed), exactly at zero, or the last interval is far
+        shorter than the block's longest one. A trigger that was already on its
+        way off the fired side before the reset means the solver lost the rebound
+        before that.
+        """
+        (t0, y0), after, restart = points
+        for i, level in self._held(before, fired, self.levels(*restart)):
+            interval = self._shrinking(i, level)
+            longest = self._longest.get((i, level), 0.0)
+            if not np.isfinite(interval):
+                continue
+            depth = self._distance(i, level, *after)
+            if (
+                depth in (0.0, self._distance(i, level, t0, y0))
+                or interval < RESET_CONTACT_FRACTION * longest
+            ) and any(self._leaves(model_func, i, level, t, y) for t, y in points):
+                raise self.accumulation_error(t_event, [self._specs[i]])
+
+    def _leaves(self, model_func, i: int, level: bool, t: float, y) -> bool:
+        """Whether the first visible change of the trigger from ``(t, y)`` is off its fired side."""
+        flow = _linear_flow(model_func, t, y)
+        now = self._distance(i, level, t, y)
+        step = RESTART_NUDGE_FRACTION * self._span
+        while step < self._longest[i, level]:
+            ahead = self._distance(i, level, t + step, flow(t + step))
+            if ahead != now:
+                return ahead < now
+            step *= 2.0
+        return False
+
+    def check_unlocatable(self, t_event: Optional[float], error: ValueError) -> None:
+        """Raise when scipy's root finder failed because a rebound is below rounding error.
+
+        It evaluates the trigger at the segment start through the interpolant,
+        and a rebound that small can have the other sign there.
+        """
+        if "different signs" not in str(error):
+            return
+        for (i, level), times in self._times.items():
+            if times[-1] == t_event and np.isfinite(self._shrinking(i, level)):
+                raise self.accumulation_error(t_event, [self._specs[i]]) from error
+
+    def _shrinking(self, i: int, level: bool) -> float:
+        """The last interval between resets if it is the shorter one of two, else infinity.
+
+        Intervals as short as the restart nudge cannot shrink any further.
+        """
+        times = self._times[i, level]
+        if len(times) < 3 or not self._specs[i].feedback:
+            return np.inf
+        first, second = times[1] - times[0], times[2] - times[1]
+        shortest = 2.0 * RESTART_NUDGE_FRACTION * self._span
+        return second if second < first or second <= shortest else np.inf
+
+    def _distance(self, i: int, level: bool, t: float, y) -> float:
+        """How far the trigger is on its fired side; negative once it has left it."""
+        value = float(self._specs[i].func(t, y, self._cache.signals(t, y)))
+        return value if level else -value
+
+    def lift(self, model_func, others, before, fired, t: float, y, t_max: float, nudge: float):
+        """Restart point inside a rebound that the restart nudge did not reach.
+
+        A slow rebound moves the trigger by less than its rounding error within
+        one nudge, so the trigger is still on its fired side at ``(t, y)``. A
+        solver step longer than the rebound would then never see it leave that
+        side, and the next edge would be lost. When the flow does bring the
+        trigger back, this returns a point near the top of the rebound.
+        The probes stop before ``t_max``, or as soon as the trigger moves away.
+
+        ``others`` are the event functions of the other blocks: a point past one
+        of their roots is not used.
+        """
+        for i, level in self._held(before, fired, self.levels(t, y)):
+            if not self._specs[i].feedback:
+                continue
+            best = None
+            distance = self._distance(i, level, t, y)
+            step = 2.0 * nudge
+            while t + step < t_max:
+                y_try = _rk4_step(model_func, t, y, step)
+                now = self._distance(i, level, t + step, y_try)
+                if now > distance:
+                    break
+                distance = now
+                if now <= 0.0 if level else now < 0.0:
+                    best = (t + step, y_try)
+                step *= 2.0
+            if best is None:
+                continue
+            if all((g(t, y) > 0.0) == (g(*best) > 0.0) for g in others):
+                return best
+        return t, y
+
+    @staticmethod
+    def accumulation_error(t_event: float, fired) -> StateResetAccumulationError:
+        names = ", ".join(sorted({spec.block for spec in fired}))
+        return StateResetAccumulationError(
+            fired[0].block,
+            "state resets of {} accumulate near t={:.6g} s (infinitely many resets in finite "
+            "time); end the simulation before this time or change the model".format(names, t_event),
+        )
+
+    def guard_error(self, result: "EventSolveResult", t_event: float, fired) -> StateResetError:
+        """The chattering guard's limit, as an error: without events there is no reset."""
+        resets = [spec for spec in fired if spec.state_reset]
+        if resets and result.guard_reason.startswith("chattering"):
+            return self.accumulation_error(t_event, resets)
+        spec = (resets or self._specs)[0]
+        return StateResetError(
+            spec.block,
+            "the state reset of {} needs zero-crossing detection, which stopped: {}".format(
+                spec.block, result.guard_reason
+            ),
+        )
 
 
 def _reset_mode_states(mode_states, frozen: bool) -> None:
@@ -329,7 +665,12 @@ def solve_with_events(
     ``_record_event`` (log, mode snapshot, count), ``_update_chatter_guard``
     (streak / cap bookkeeping), ``_restart_point`` (nudged ``t`` and the state
     one Euler step past the root) and, once the guard trips, ``_disable_events``
-    followed by ``_finish_fixed_step``.
+    followed by ``_finish_fixed_step``.  With ``state_reset`` specs present,
+    :class:`_StateResets` also looks for reset edges at every segment boundary,
+    a sample instant or grid point that shares the root's instant (within the
+    minimum separation) takes the state from before the reset, and a guard trip
+    raises instead of finishing without events.  :class:`_Latches` updates the
+    latches at the same boundaries, before and after a reset.
 
     Args:
         model_func: Compiled RHS with an ``.evaluate(t, y)`` attribute (see
@@ -377,6 +718,10 @@ def solve_with_events(
 
     Returns:
         EventSolveResult
+
+    Raises:
+        StateResetError: a state reset failed, or its events had to be given up.
+        StateResetAccumulationError: the resets accumulate at a finite time.
     """
     if solve_ivp is None:
         from scipy.integrate import solve_ivp as solve_ivp
@@ -411,8 +756,53 @@ def solve_with_events(
         cache.invalidate()
         _reset_latches(mode_states)
         _seed_modes(specs, cache, t0, y0)
+    latches = _Latches(specs, cache)
+    latches.settle(t0, y0)  # one behind another latch was seeded with that one's old mode
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
+    reset_specs = [spec for spec in specs if spec.state_reset]
+    resets = _StateResets(reset_specs, cache, span, latches) if reset_specs else None
+    other_events = [g for g, spec in zip(event_callables, specs) if not spec.state_reset]
+
+    def take_sample(t_hit, t, y):
+        """Sample-instant updates due at ``t_hit``, applied to the state at ``t``."""
+        before = resets.levels(t, y) if resets else None
+        _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, y)
+        # With events off the latches update themselves.
+        flipped = latches.settle(t, y) if loop.events_active else []
+        if flipped:
+            result.mode_history[-1] = (float(t_hit), _snapshot_modes(mode_states))
+        if not resets:
+            return y
+        y, applied = resets.settle(before, t, y)
+        if applied:
+            _record_event(result, mode_states, t, flipped + applied)
+            # The output at t itself is from before the reset.
+            modes = result.mode_history.pop()[1]
+            result.mode_history.append((float(np.nextafter(t, np.inf)), modes))
+        return y
+
+    def climb_out(before, fired) -> bool:
+        """Move the restart point into a rebound too slow for the nudge (``lift``)."""
+        # A transport delay's history may have no gap wider than its tolerance.
+        reach = RESET_ACCUMULATION_FRACTION * span if on_segment_end is None else min_separation
+        t_max = min(tf, loop.t_start + reach)
+        if bp_i < bps.size:
+            t_max = min(t_max, float(bps[bp_i]))
+        t, y = loop.t_start, loop.y_start
+        t_up, y_up = resets.lift(model_func, other_events, before, fired, t, y, t_max, nudge)
+        if t_up > t:
+            while loop.idx < n_points and t_eval[loop.idx] < t_up:
+                step = max(0.0, t_eval[loop.idx] - t)
+                result.y[:, loop.idx] = _rk4_step(model_func, t, y, step)
+                loop.idx += 1
+            y_up, applied = resets.settle(resets.levels(t, y), t_up, y_up)
+            result.event_log[-1][1].extend(spec.name for spec in applied)
+            if any(not spec.state_reset for spec in applied):
+                result.mode_history.append((float(t_up), _snapshot_modes(mode_states)))
+            loop.t_start, loop.y_start = t_up, y_up
+        cache.invalidate()
+        return t_up > t
 
     loop = _SegmentLoop(idx=0, t_start=t0, y_start=y0.copy())
     bp_i = 0
@@ -424,28 +814,33 @@ def solve_with_events(
         # A restart nudge can carry t_start past a sample instant; take the
         # sample late rather than skip it.
         while bp_i < bps.size and bps[bp_i] <= loop.t_start:
-            _apply_breakpoint(result, on_breakpoint, mode_states, cache, bps[bp_i], loop.y_start)
+            loop.y_start = take_sample(bps[bp_i], loop.t_start, loop.y_start)
             bp_i += 1
         if loop.idx >= n_points:
             break
         seg_end = min(tf, float(bps[bp_i])) if bp_i < bps.size else tf
         at_breakpoint = bp_i < bps.size and seg_end == bps[bp_i]
 
-        sol = _run_segment(
-            solve_ivp,
-            model_func,
-            seg_end,
-            t_eval,
-            loop,
-            result,
-            method,
-            rtol,
-            atol,
-            step_cap,
-            event_callables,
-            at_breakpoint,
-            dense_output=on_segment_end is not None,
-        )
+        try:
+            sol = _run_segment(
+                solve_ivp,
+                model_func,
+                seg_end,
+                t_eval,
+                loop,
+                result,
+                method,
+                rtol,
+                atol,
+                step_cap,
+                event_callables,
+                at_breakpoint,
+                dense_output=on_segment_end is not None,
+            )
+        except ValueError as e:
+            if resets:
+                resets.check_unlocatable(loop.last_event_t, e)
+            raise
         if not sol.success:
             result.success = False
             break
@@ -455,7 +850,7 @@ def solve_with_events(
             if at_breakpoint:
                 # Sample instant: same t, same y, discrete updates in between.
                 y_end = np.asarray(sol.y, dtype=float)[:, -1].copy()
-                _apply_breakpoint(result, on_breakpoint, mode_states, cache, seg_end, y_end)
+                y_end = take_sample(seg_end, seg_end, y_end)
                 bp_i += 1
                 loop.t_start, loop.y_start = seg_end, y_end
                 if seg_end < tf:
@@ -471,11 +866,85 @@ def solve_with_events(
             result.status = 0
             break
 
-        _apply_discrete_updates(fired, t_event, y_event, cache)
+        t_restart = t_event
+        if resets:
+            flow = _linear_flow(model_func, t_event, y_event)
+            back = max(t_event - nudge, min(loop.t_start, t_event))
+            t_after = _nudged(t_event, nudge)
+            before = resets.levels(back, flow(back))
+            # Latches first, along the flow before the reset: they pass their
+            # output on within the instant, as on the interpreter.
+            switched = [s for s in fired if not s.state_reset]
+            due = [s for s in fired if s.state_reset]
+            if switched:
+                _apply_discrete_updates(switched, t_event, y_event, cache)
+            flipped = latches.settle(t_after, flow(t_after), switched)
+            after = resets.levels(t_after, flow(t_after))
+            due += [s for s in resets.edges(before, after) if not _includes(due, s)]
+            # The root is located to rounding, on either side of a sample
+            # instant or grid point it coincides with. Both take the value
+            # before the reset, whichever side it is.
+            same_instant = max(t_event + min_separation, t_after)
+            if bp_i < bps.size and bps[bp_i] <= same_instant:
+                while bp_i < bps.size and bps[bp_i] <= same_instant:
+                    t_hit = float(bps[bp_i])
+                    _apply_breakpoint(result, on_breakpoint, mode_states, cache, t_hit, flow(t_hit))
+                    t_restart = max(t_restart, t_hit)
+                    bp_i += 1
+                t_after = max(t_restart, t_after)
+                flipped += latches.settle(t_after, flow(t_after), switched)
+                sampled = resets.levels(t_after, flow(t_after))
+                due = resets.after_sample(due, before, after, sampled)
+                after = sampled
+            modes_before_reset = _snapshot_modes(mode_states)
+            flipped_by_reset = []
+            if due:
+                _apply_discrete_updates(due, t_event, y_event, cache)
+                # At the reset value itself; the restart point is past it.
+                flipped_by_reset = latches.settle(t_after, y_event)
+            fired = switched + [s for s in flipped if not _includes(switched, s)] + due
+            fired += [s for s in flipped_by_reset if not _includes(fired, s)]
+        else:
+            _apply_discrete_updates(fired, t_event, y_event, cache)
         _record_event(result, mode_states, t_event, fired)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
-        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge)
+        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge, t_restart)
         cache.invalidate()
+
+        if not resets:
+            flipped = latches.settle(loop.t_start, loop.y_start, fired)
+            if flipped:
+                result.event_log[-1][1].extend(spec.name for spec in flipped)
+                result.mode_history[-1] = (float(t_event), _snapshot_modes(mode_states))
+        else:
+            loop.y_start, applied = resets.settle(
+                after, loop.t_start, loop.y_start, () if due else switched
+            )
+            late = [s for s in applied if not _includes(fired, s)]
+            result.event_log[-1][1].extend(spec.name for spec in late)
+            fired += late
+            if result.guard_tripped:
+                raise resets.guard_error(result, t_event, fired)
+            was_reset = any(s.state_reset for s in fired)
+            fill_to = same_instant if was_reset else t_restart
+            while loop.idx < n_points and t_eval[loop.idx] <= fill_to:
+                result.y[:, loop.idx] = flow(t_eval[loop.idx])
+                loop.idx += 1
+            if flipped_by_reset or any(not s.state_reset for s in applied):
+                # The outputs up to fill_to are from before the reset.
+                result.mode_history[-1] = (float(t_event), modes_before_reset)
+                t_modes = float(np.nextafter(fill_to, np.inf)) if was_reset else float(t_event)
+                result.mode_history.append((t_modes, _snapshot_modes(mode_states)))
+            if was_reset:
+                resets.check_accumulation(t_event, before, fired, loop.t_start, loop.y_start)
+                if not climb_out(before, fired):
+                    points = [
+                        (t_event, flow(t_event)),
+                        (t_event, y_event),
+                        (loop.t_start, loop.y_start),
+                    ]
+                    resets.check_contact(model_func, t_event, before, fired, points)
+                    cache.invalidate()
 
         if result.guard_tripped and loop.events_active:
             _disable_events(result, loop, mode_states)
@@ -624,15 +1093,19 @@ def _apply_discrete_updates(fired: List[EventSpec], t_event: float, y_event, cac
     All hooks see the same signals, evaluated once at the root; the cache is
     dropped afterwards because a hook may have flipped a latch the signals
     depended on.  A failing hook is logged and skipped -- it must not abort
-    the run.
+    the run -- unless it is a state reset, which raises.
     """
     cache.invalidate()
-    signals_at_event = cache.signals(t_event, y_event)
+    # Vector states appear in the signals as views of the state vector; the
+    # copy keeps them at their pre-event values while the hooks write to it.
+    signals_at_event = cache.signals(t_event, np.array(y_event, dtype=float))
     for spec in fired:
         if spec.on_event is not None:
             try:
                 spec.on_event(t_event, y_event, signals_at_event)
-            except Exception:  # noqa: BLE001 - a bad update must not abort the run
+            except Exception as e:  # noqa: BLE001 - a bad update must not abort the run
+                if spec.state_reset:
+                    raise _reset_failure(spec, t_event, e) from e
                 logger.warning("Discrete update for event %s failed at t=%.12g", spec.name, t_event)
     cache.invalidate()
 
@@ -678,11 +1151,40 @@ def _update_chatter_guard(
         result.guard_reason = "event cap of {} reached at t={:.6g}s".format(max_events, t_event)
 
 
-def _restart_point(model_func, t_event: float, y_event, nudge: float):
-    """``(t_start, y_start)`` for the segment after a root: a nudge past it in both coordinates."""
-    t_start = t_event + nudge
-    if not (t_start > t_event):  # nudge lost to rounding at huge |t|: one ulp forward
-        t_start = float(np.nextafter(t_event, np.inf))
+def _nudged(t: float, nudge: float) -> float:
+    """``t + nudge``, or one ulp forward when that is lost to rounding at huge ``|t|``."""
+    ahead = t + nudge
+    return ahead if ahead > t else float(np.nextafter(t, np.inf))
+
+
+def _linear_flow(model_func, t_event: float, y_event) -> Callable[[float], np.ndarray]:
+    """``t -> state`` near ``t_event``, on the trajectory before the discrete updates."""
+    y0 = np.array(y_event, dtype=float)
+    dy, _signals = model_func.evaluate(t_event, y0)
+    dy = np.array(dy, dtype=float)
+    return lambda t: y0 + (t - t_event) * dy
+
+
+def _rk4_step(model_func, t: float, y, step: float) -> np.ndarray:
+    """One classical Runge-Kutta step."""
+
+    def slope(t, y):
+        return np.array(model_func.evaluate(t, y)[0], dtype=float)
+
+    y = np.asarray(y, dtype=float)
+    k1 = slope(t, y)
+    k2 = slope(t + step / 2, y + step / 2 * k1)
+    k3 = slope(t + step / 2, y + step / 2 * k2)
+    k4 = slope(t + step, y + step * k3)
+    return y + step / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+
+
+def _restart_point(model_func, t_event: float, y_event, nudge: float, not_before=-np.inf):
+    """``(t_start, y_start)`` for the segment after a root: a nudge past it in both coordinates.
+
+    ``not_before`` moves it further, to a sample instant that shares the root's.
+    """
+    t_start = max(_nudged(t_event, nudge), not_before)
     y_start = _state_at_restart(model_func, t_event, y_event, t_start - t_event)
     return t_start, y_start
 
@@ -945,11 +1447,13 @@ def _reset_mode_states_frozen(mode_states, frozen: bool) -> None:
 
 
 def _resolve_event(sol, specs, min_separation, y_fallback):
-    """Earliest root in a terminated segment, plus every event at that instant.
+    """Earliest root in a terminated segment, plus every *reported* event at that instant.
 
-    Simultaneous events (two limits reached together, a switch and a saturation
-    on the same signal) all get their discrete update applied, not just the one
-    scipy happened to report last.
+    scipy stops at the first terminal root and reports only that one, even when
+    a second event function has the same root. For a kink that costs nothing
+    (the solver restarts there anyway). A missed latch or state reset gives a
+    wrong trajectory, so the caller looks for those itself (``_Latches``,
+    ``_StateResets``).
     """
     t_event = None
     y_event = None

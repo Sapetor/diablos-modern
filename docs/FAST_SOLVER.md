@@ -103,11 +103,14 @@ machinery.
 | `Ramp` | `t - delay` (the start kink), monotonic |
 | `WaveGenerator` | the periodic edge of `Square`/`Sawtooth`, the kink of `Triangle` |
 | `PRBS` | bit boundaries (`t` a multiple of `bit_time`) |
+| `Integrator` with `reset` set | the reset input (see [State resets](#state-resets)) |
 
 `Hysteresis` is compilable *only* while detection is on: its latch is
 path-dependent, so it can be part of an ODE right-hand side only if the mode is
 frozen for the length of each segment and flipped exclusively at a located
 switching instant. With detection off the diagram falls back to the interpreter.
+An `Integrator` with a reset is compilable only while detection is on, for the
+same reason: its state jumps at the located instant and nowhere else.
 
 Not covered: `RateLimiter` (its compiled form is a stiff first-order chase, and
 a guard on that chase grazes its own clip boundary repeatedly rather than
@@ -137,7 +140,9 @@ def events_myblock(ctx):
 the compiled RHS; the runner never learns about individual block types. An
 `EventSpec` may also carry `on_event` (a discrete update applied at the root --
 this is how the relay latch flips), `on_start` (reconcile a mode with the
-initial condition), `direction`, and `monotonic`.
+initial condition), `on_jump` (derive the mode again where a signal has jumped,
+see [Relays at a jump](#relays-at-a-jump)), `direction`, `monotonic`, and `state_reset` (the update
+writes the ODE state, see [State resets](#state-resets)).
 
 ### The restart algorithm
 
@@ -168,6 +173,19 @@ event is non-monotonic. Pure time events (`Step`, `Ramp`) are marked monotonic
 and skip the cap, which keeps it away from the many diagrams whose only
 discontinuity is a step.
 
+### Relays at a jump
+
+The root finder sees a relay's input cross a threshold only inside a segment. An
+input that jumps between two segments (an Integrator is reset, a
+`ZeroOrderHold` takes a sample, another relay switches) can pass a threshold
+without a root. After every event and sample the solver therefore compares each
+`Hysteresis` input with both thresholds and sets the mode as the interpreter
+does: high at or above `upper`, low at or below `lower`, unchanged between them.
+At a state reset this happens twice, with the value before the reset and with
+the value after it. A sawtooth that is reset exactly when it reaches `upper`
+switches the relay to high, and then to low if the reset value is at or below
+`lower`. An output point at the instant of a reset shows the relay before it.
+
 ### The chattering guard
 
 A relay in sliding mode switches infinitely often in finite time; each restart
@@ -188,6 +206,48 @@ terminates and matches what the interpreter would have produced.
 Blocks holding a discrete mode (`Hysteresis`) are unfrozen at the same moment,
 so they resume updating from the right-hand side instead of waiting for events
 that will no longer arrive.
+
+A diagram with a state reset does not get the fixed-step tail. The run stops
+with an error instead, as described next.
+
+### State resets
+
+An `Integrator` with `reset` set to `rising`, `falling` or `either` has a scalar
+`reset` input. At an edge of that input its state jumps to `init_conds`, or to
+the `x0` input when `reset_to` is `input`. `examples/bouncing_ball.diablos` uses
+two of them.
+
+* **Edge.** The trigger has two levels: positive, and zero or negative.
+  `rising` is the change to positive, `falling` the change to zero or negative.
+  The value at the start of the run is not an edge.
+* **Value.** `x0` is read just before the reset. Integrators that reset at the
+  same instant all read the values from before it.
+* **Where edges are looked for.** The root finder locates an edge inside a
+  segment. The trigger can also jump between two segments: at a `Step`, at a
+  sample instant, or because another Integrator was reset. The solver compares
+  the trigger before and after each of these instants and applies the reset
+  there. scipy reports one root per segment, so a second trigger with the same
+  root is found by the same comparison.
+* **Output and samples.** A grid point or a sample instant that coincides with a
+  reset takes the value before it, as on the interpreter: a `ZeroOrderHold` at
+  the end of an integrate-and-dump period holds the full integral. Two instants
+  coincide when they are less than 1e-9 of the run length apart. The sampled
+  blocks update first, so a reset at the same instant uses their new outputs.
+* **Accumulation.** The impacts of a bouncing ball get closer together and
+  accumulate at a finite time. The solver cannot integrate past that time. This
+  is only checked for a trigger that depends on the Integrator it resets. The
+  run stops with `state resets of <block> accumulate near t=...`, no trace is
+  kept, and the interpreter does not run instead. End the simulation before that
+  time, or change the model. Resets that set each other off more than 20 times
+  at one instant, a reset whose value has the wrong size, and a run that reaches
+  the event cap are also errors.
+* **Missed contact.** A ball that starts at rest exactly on the floor, or that
+  hits it with a restitution of zero, leaves no further falling edge and falls
+  through. The reset acts at an edge and does not hold the state afterwards.
+* **Fallbacks.** The interpreter runs the diagram when detection is off, when
+  the block's own `zero_crossing` is `off`, and under the fixed-step `Euler` and
+  `RK4` settings. It sees an edge at the next time step, so each reset is late by
+  up to one step.
 
 ### Cost
 

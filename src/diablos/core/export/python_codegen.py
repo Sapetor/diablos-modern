@@ -72,7 +72,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import signal as _scipy_signal
 
-from diablos.blocks.integrator import resolve_method
+from diablos.blocks.integrator import has_reset, resolve_method
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.compiled_delays import DELAY_FNS, NODES_PER_DT
 from diablos.core.engine.compiled_runner import resolve_solver_method, sample_schedule
@@ -438,7 +438,7 @@ def _resolved_params(
             from diablos.core.workspace import Workspace
 
             workspace = Workspace()
-        return dict(workspace.resolve_params(params))
+        return dict(workspace.resolve_block_params(block))
     except Exception as exc:  # noqa: BLE001 - workspace is optional for export
         # Falling through silently used to bake the *unresolved* value (the
         # variable name, e.g. gain = "Kp") into the exported script, which then
@@ -701,6 +701,8 @@ class PythonCodeGenerator:
                         "impulse steps run on the interpreter, not the compiled path",
                     )
                 )
+            elif fn == "Integrator" and has_reset(blk.params):
+                bad.append((blk.name, blk.raw_fn, "an event-triggered state reset is not exported"))
             elif fn in SAMPLED_FNS and not blk.rate > 0:
                 bad.append(
                     (

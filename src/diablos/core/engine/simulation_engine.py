@@ -105,6 +105,9 @@ class SimulationEngine:
         # may compile, so it is a property rather than a plain attribute.
         self.zero_crossing = True
         self.zero_crossing_max_events: int = DEFAULT_MAX_EVENTS
+        # The last compiled run failed for a reason the interpreter must not
+        # paper over (a state reset that accumulates or fails).
+        self.compiled_run_rejected: bool = False
         # Off by default so Play reaches the compiled fast solver
         # (SimulationController.start sends a real-time run down the paced
         # interpreter instead, where wall-clock time bounds the run).
@@ -737,7 +740,7 @@ class SimulationEngine:
             # a blanket copy here would clobber the state the block owns.
             push_down_internal_params(block)
             return
-        block.exec_params = workspace_manager.resolve_params(block.params)
+        block.exec_params = workspace_manager.resolve_block_params(block)
         # Copy internal parameters (those starting with '_')
         block.exec_params.update({k: v for k, v in block.params.items() if k.startswith("_")})
         block.exec_params["dtime"] = step
@@ -1129,7 +1132,7 @@ class SimulationEngine:
         for block in self.model.blocks_list:
             # Resolve parameters against the diagram workspace
             logger.debug(f"Block {block.name}: params before resolve = {block.params}")
-            block.exec_params = workspace_manager.resolve_params(block.params)
+            block.exec_params = workspace_manager.resolve_block_params(block)
             logger.debug(f"Block {block.name}: exec_params after resolve = {block.exec_params}")
 
             # Copy internal parameters that start with '_'
@@ -1463,6 +1466,14 @@ class SimulationEngine:
         if self.compiler.last_has_delay and method in compiled_runner.FIXED_STEP_METHODS:
             self.compiler.last_incompatibility = (
                 f"transport delay: the fixed-step {method} setting keeps the interpreter"
+            )
+            return False
+        # A fixed-step run has no event location; the interpreter resets on
+        # the same grid.
+        if self.compiler.last_reset_block and method in compiled_runner.FIXED_STEP_METHODS:
+            self.compiler.last_incompatibility = (
+                f"{self.compiler.last_reset_block} (Integrator): the fixed-step {method} setting "
+                "cannot locate its state reset, so the interpreter runs"
             )
             return False
         return True

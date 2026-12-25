@@ -89,3 +89,22 @@ class TestRealBlockEnums:
             default = meta.get("default", (meta.get("choices") or meta.get("options"))[0])
             w = editor._create_editor_for_value(key, default, meta, "Parameters")
             assert isinstance(w, QComboBox), f"{class_name}.{key} did not render as a QComboBox"
+
+
+def test_reset_settings_are_offered_for_an_integrator_from_an_old_file(editor):
+    """The file has no ``reset`` key: show the default without storing it."""
+    from diablos.core.api import from_builder
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder()
+    b.add_block("Constant", 0, 0, name="u")
+    b.add_block("Integrator", 100, 0, name="x")
+    b.connect("u", 0, "x", 0)
+    dsim = from_builder(b).dsim
+    block = next(blk for blk in dsim.blocks_list if blk.name == "x")
+    del block.params["reset"], block.params["reset_to"]
+    editor.set_block(block)
+    for key, value in (("reset", "none"), ("reset_to", "init_conds")):
+        combo = editor._widgets[key][0]
+        assert isinstance(combo, QComboBox) and combo.currentText() == value
+        assert key not in block.params

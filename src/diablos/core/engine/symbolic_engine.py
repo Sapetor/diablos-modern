@@ -17,6 +17,8 @@ import logging
 from typing import Dict, List, Any, Tuple, Optional, TYPE_CHECKING
 import numpy as np
 
+from diablos.blocks.integrator import has_reset
+
 if TYPE_CHECKING:
     from sympy import Symbol
 
@@ -257,6 +259,12 @@ class SymbolicEngine:
 
         block_type = getattr(block, "block_fn", "")
         params = block.params
+
+        if block_type == "Integrator" and has_reset(params):
+            raise ValueError(
+                f"{getattr(block, 'name', '?')} (Integrator) has an event-triggered state reset; "
+                "symbolic equations and transfer functions cannot represent it"
+            )
 
         # Check if block has symbolic_execute
         if getattr(block, "block_instance", None) is not None:

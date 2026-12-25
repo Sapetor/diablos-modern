@@ -19,6 +19,8 @@ from diablos.core.engine.zero_crossing import (
     CHATTER_STREAK_LIMIT,
     EventSolveResult,
     EventSpec,
+    StateResetAccumulationError,
+    StateResetError,
     _apply_discrete_updates,
     _disable_events,
     _fill_gap_samples,
@@ -28,6 +30,7 @@ from diablos.core.engine.zero_crossing import (
     _seed_modes,
     _SegmentLoop,
     _SignalCache,
+    _StateResets,
     _step_cap,
     _truncate_to_produced,
     _update_chatter_guard,
@@ -433,3 +436,225 @@ class TestOrchestrator:
         assert res.t.shape == (301,) and res.y.shape == (1, 301)
         assert res.message.startswith("Finished with a fixed step")
         assert res.n_events == CHATTER_STREAK_LIMIT + 1
+
+
+@pytest.mark.unit
+class TestStateResetSpecs:
+    """``state_reset`` events write the ODE state, so none may be lost silently."""
+
+    @staticmethod
+    def _solve(specs, rhs=lambda t, y: np.array([1.0]), y0=(0.0,), tf=2.0, **kw):
+        t_eval = np.linspace(0.0, tf, 21)
+        return solve_with_events(
+            _Model(rhs), (0.0, tf), np.array(y0), t_eval, specs, "RK45", 1e-9, 1e-12, **kw
+        )
+
+    def test_failing_hook_raises_with_the_block_name(self):
+        def boom(t, y, s):
+            raise ValueError("boom")
+
+        cache = _SignalCache(_Model(lambda t, y: -y).evaluate)
+        spec = _spec(on_event=boom, state_reset=True)
+        with pytest.raises(
+            StateResetError, match="state reset of Blk failed at t=0.5 s: boom"
+        ) as e:
+            _apply_discrete_updates([spec], 0.5, np.array([1.0]), cache)
+        assert e.value.block == "Blk"
+
+    def test_failing_trigger_raises_during_the_solve(self):
+        def bad(t, y, s):
+            raise ValueError("no trigger")
+
+        with pytest.raises(StateResetError, match="Blk failed.*no trigger"):
+            self._solve([_spec(func=bad, state_reset=True)])
+
+    def test_failing_ordinary_event_still_does_not_stop_the_solve(self):
+        def bad(t, y, s):
+            raise ValueError("no trigger")
+
+        assert self._solve([_spec(func=bad)]).success
+
+    def test_hooks_read_vector_signals_from_before_the_event(self):
+        """A vector signal is a view of ``y``; a second hook must not see the first's write."""
+
+        class Vector(_Model):
+            def evaluate(self, t, y):
+                return np.zeros_like(y), {"a": y[0:2], "b": y[2:4]}
+
+        def write(start, key):
+            def hook(t, y, s):
+                y[start : start + 2] = s[key]
+
+            return hook
+
+        y = np.array([1.0, 2.0, 3.0, 4.0])
+        specs = [
+            _spec("a", on_event=write(0, "b"), state_reset=True),
+            _spec("b", on_event=write(2, "a"), state_reset=True),
+        ]
+        _apply_discrete_updates(specs, 0.0, y, _SignalCache(Vector(None).evaluate))
+        assert np.array_equal(y, [3.0, 4.0, 1.0, 2.0])
+
+    @pytest.mark.parametrize("direction, fires", [(1, True), (-1, False), (0, True)])
+    def test_exact_zero_is_the_low_level(self, direction, fires):
+        """y starts at exactly zero and rises: one rising edge, no falling one."""
+        hits = []
+        spec = _spec(
+            func=lambda t, y, s: float(y[0]),
+            direction=direction,
+            on_event=lambda t, y, s: hits.append(t),
+            state_reset=True,
+        )
+        self._solve([spec])
+        assert hits == ([0.0] if fires else [])
+
+    def test_guard_trip_by_another_block_raises(self):
+        """Without events the reset would never be applied again."""
+        reset = _spec(func=lambda t, y, s: t - 1.9, state_reset=True)
+        with pytest.raises(StateResetError, match="state reset of Blk needs .* cap of 3"):
+            self._solve(
+                [
+                    EventSpec("Relay", "edge", lambda t, y, s: np.sin(40.0 * t)),
+                    reset,
+                ],
+                max_events=3,
+            )
+
+    def test_accumulating_resets_name_the_block_and_the_time(self):
+        """Ball with e = 0.5 from h = 1: impacts accumulate at 3 sqrt(2h/g)."""
+
+        def bounce(t, y, s):
+            y[:] = [0.0, -0.5 * y[1]]
+
+        spec = _spec(
+            func=lambda t, y, s: float(y[0]), direction=-1, on_event=bounce, state_reset=True
+        )
+        with pytest.raises(StateResetAccumulationError) as e:
+            self._solve([spec], rhs=lambda t, y: np.array([y[1], -9.81]), y0=(1.0, 0.0))
+        assert e.value.block == "Blk"
+        time = float(str(e.value).split("t=")[1].split()[0])
+        assert np.isclose(time, 3 * np.sqrt(2 / 9.81), atol=1e-5)
+
+    @pytest.mark.parametrize("latch_first", [True, False])
+    def test_a_latch_at_the_root_of_a_reset_switches_whichever_is_reported(self, latch_first):
+        """x' = 1, reset to 0 at x = 1, where a latch also switches; scipy reports one root."""
+        latch = {"mode": 0.0, "init": 0.0, "event_driven": True}
+        asked = []
+
+        def follow(t, y, s, switched):
+            asked.append(switched)
+            before = latch["mode"]
+            if s["x"] >= 1.0:
+                latch["mode"] = 1.0
+            return latch["mode"] != before
+
+        latch_spec = _spec(
+            "latch",
+            func=lambda t, y, s: s["x"] - 1.0,
+            on_event=lambda t, y, s: latch.update(mode=1.0 - latch["mode"]),
+            on_jump=follow,
+        )
+        reset_spec = _spec(
+            "reset",
+            func=lambda t, y, s: s["x"] - 1.0,
+            direction=1,
+            on_event=lambda t, y, s: y.fill(0.0),
+            state_reset=True,
+        )
+        specs = [latch_spec, reset_spec] if latch_first else [reset_spec, latch_spec]
+        res = self._solve(specs, tf=1.5, mode_states=[latch])
+        assert latch["mode"] == 1.0
+        assert res.n_events == 1
+        assert sorted(res.event_log[0][1]) == ["Blk:latch", "Blk:reset"]
+        assert np.isclose(res.y[0, -1], 0.5)
+        assert (True in asked) is latch_first
+
+    @staticmethod
+    def _sampled_ramp(specs_for, tf):
+        """x' = 1 with x sampled into ``held`` at t = 1, where ``x - 1`` crosses zero.
+
+        The root is reported a little before the instant, as rounding may do.
+        """
+        held = {"value": 0.0}
+        seen = []
+
+        def sample(t, y):
+            if t > 0.5:
+                seen.append(float(y[0]))
+                held["value"] = float(y[0])
+
+        res = solve_with_events(
+            _Model(lambda t, y: np.array([1.0])),
+            (0.0, tf),
+            np.array([0.0]),
+            np.linspace(0.0, tf, 15),
+            specs_for(held),
+            "RK45",
+            1e-9,
+            1e-12,
+            breakpoints=[1.0],
+            on_breakpoint=sample,
+        )
+        return res, seen
+
+    def test_an_edge_that_the_sample_takes_back_does_not_reset(self):
+        def specs(held):
+            return [
+                _spec(
+                    func=lambda t, y, s: float(y[0]) - 1.0 + 1e-13 - 0.5 * held["value"],
+                    direction=1,
+                    on_event=lambda t, y, s: y.fill(0.0),
+                    state_reset=True,
+                )
+            ]
+
+        res, seen = self._sampled_ramp(specs, 1.4)
+        assert np.allclose(seen, [1.0])
+        assert np.allclose(res.y[0], res.t)
+
+    def test_an_edge_that_the_sample_causes_resets_with_the_others(self):
+        order = []
+
+        def specs(held):
+            return [
+                _spec(
+                    "edge",
+                    func=lambda t, y, s: float(y[0]) - 1.0 + 1e-13,
+                    direction=1,
+                    on_event=lambda t, y, s: (order.append("edge"), y.fill(0.0)),
+                    state_reset=True,
+                ),
+                _spec(
+                    "held",
+                    func=lambda t, y, s: held["value"] - 0.5,
+                    direction=1,
+                    on_event=lambda t, y, s: order.append("held"),
+                    state_reset=True,
+                ),
+            ]
+
+        res, seen = self._sampled_ramp(specs, 1.4)
+        assert np.allclose(seen, [1.0])
+        assert order == ["edge", "held"]
+        assert res.n_events == 1
+        assert np.allclose(res.y[0], np.where(res.t <= 1.0 + 1e-9, res.t, res.t - 1.0))
+
+    @pytest.mark.parametrize("direction", [-1, 0])
+    def test_shrinking_intervals_accumulate_only_with_feedback(self, direction):
+        """Falling edges at 1, 1.5 and 1.5 + 1e-7; the trigger stays low after each."""
+        cache = _SignalCache(_Model(lambda t, y: np.zeros(1)).evaluate)
+
+        def check(feedback):
+            spec = _spec(
+                func=lambda t, y, s: -1.0,
+                direction=direction,
+                state_reset=True,
+                feedback=feedback,
+            )
+            resets = _StateResets([spec], cache, 2.0)
+            for t in (1.0, 1.5, 1.5 + 1e-7):
+                resets.check_accumulation(t, [True], [spec], t, np.zeros(1))
+
+        check(False)
+        with pytest.raises(StateResetAccumulationError, match="Blk accumulate near t=1.5 s"):
+            check(True)

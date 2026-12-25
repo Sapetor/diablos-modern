@@ -333,6 +333,9 @@ Compilation   - SystemCompiler.compile_system() (src/diablos/core/engine/system_
                 (@kernel-decorated builders, one block family per module).
                 Blocks run in three groups:
                 sources → algebraic middle → strictly-proper (D=0) state blocks
+                ODE states come from STATE_ALLOCATORS for built-in blocks and
+                from BaseBlock.continuous_states() for user blocks
+                (src/diablos/core/engine/user_states.py)
   ↓
 Solve         - the assembled derivative function is handed to
                 scipy.integrate.solve_ivp (RK45 by default)

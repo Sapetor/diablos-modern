@@ -154,7 +154,9 @@ Blocks implement their execution logic directly in the `execute()` method.
 > [`examples/custom_block_template.py`](examples/custom_block_template.py)
 > (stateless + stateful) or
 > [`examples/custom_kernel_template.py`](examples/custom_kernel_template.py)
-> (compiled-path kernel). The loader is `src/diablos/core/user_blocks.py`.
+> (compiled-path kernel) or
+> [`examples/custom_state_kernel_template.py`](examples/custom_state_kernel_template.py)
+> (compiled-path kernel with ODE states). The loader is `src/diablos/core/user_blocks.py`.
 
 ### Step 1: Create Block Class
 

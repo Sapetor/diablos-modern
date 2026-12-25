@@ -12,6 +12,10 @@ All notable changes to DiaBloS will be documented in this file.
 - Measure settling relative to detected step times, with a visible fallback and manual override.
 - Adjust Slider, Knob and Manual Switch blocks on the canvas during real-time runs. Try [Live controls](examples/live_controls.diablos).
 - Export diagrams with a constant TransportDelay, or a sampled Integrator set to RK4, as standalone Python scripts. The scripts reproduce the fast solver's result. Loops of two or more sampled blocks with no continuous plant are still refused, and so is a sampled RK4 Integrator that feeds itself; the message now names the blocks in the loop and the reason. Any other single sampled block that feeds itself still exports. The script then repeats the fast solver's result, which reads that feedback one sample late, and the export now shows a warning. The export also warns about two transport-delay cases that the fast solver itself gets wrong: a jump delayed exactly onto a sample instant, and a jump that passes through two delays. File > Export > Export as Python Script shows these warnings after writing the file.
+- User blocks that integrate an ODE can run on the fast solver and be linearized. Declare the initial states with `continuous_states()` and write the derivatives in the block's `@kernel`. Start from the [state kernel template](docs/examples/custom_state_kernel_template.py).
+- Reset an Integrator on a rising or falling edge, to its initial condition or to an input signal. The fast solver resets at the located instant. Try [Bouncing ball](examples/bouncing_ball.diablos).
+- A Hysteresis block on the fast solver now switches when its input jumps past a threshold at a state reset, at a sample or because another Hysteresis switched.
+- A diagram file with a wire on a port that its block does not have is refused with a message that names the wire and the port.
 
 ## [1.2.0] - 2026-12-14
 

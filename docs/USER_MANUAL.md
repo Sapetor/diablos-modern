@@ -180,6 +180,26 @@ mode), detection cannot converge. Rather than hang, DiaBloS logs a warning
 naming the offending block and finishes the run with a fixed step. Adding
 hysteresis to the switching element is the usual fix.
 
+### Resetting an integrator at an event
+
+Set the Integrator's **reset** parameter to `rising`, `falling` or `either` to
+add a `reset` input port. At that edge the state jumps to the initial condition.
+Set **reset_to** to `input` to add an `x0` port and take the new value from a
+signal, which is read just before the reset.
+
+A trigger counts as high when it is positive, and as low when it is zero or
+negative. `rising` is the change from low to high, so a 0-to-1 step resets the
+state once.
+
+Open `examples/bouncing_ball.diablos` for a worked example: the height triggers
+both resets, and a Gain of -0.8 on the velocity gives the rebound speed. The fast
+solver locates each impact. The interpreter resets at the next time step, so use
+a small step there.
+
+The bounces of the ball accumulate at a finite time (4.06 s in the example). A
+fast-solver run that reaches it stops with an error that names the block and the
+time. Shorten the run to end before it.
+
 ### Compiled vs interpreted execution
 
 **Simulation → Enable Fast Solver (Experimental)** (checked by default) selects
@@ -483,6 +503,7 @@ the offending blocks:
   and `Hysteresis` / `StateVariable` (path- or RNG-dependent), the PDE and
   Field families, `MathFunction` (arbitrary user expressions), and
   `RateLimiter`
+- an Integrator with an event-triggered reset
 - a `sampling_time` on a block that cannot be sampled (a Gain, say), a
   sampled block with no rate to run at, and sampled blocks that feed each other
   through direct-feedthrough blocks with no continuous state between them: the

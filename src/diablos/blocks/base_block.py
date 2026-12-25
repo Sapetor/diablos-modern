@@ -222,6 +222,51 @@ class BaseBlock(ABC):
         """
         return False
 
+    def continuous_states(self, params: BlockParams) -> Optional[Any]:
+        """
+        Initial value of the block's continuous (ODE) states, or None.
+
+        Read for user blocks only, by the compiled solver: it integrates the
+        states with the rest of the diagram, and the block's ``@kernel``
+        writes their derivatives. The length of the returned vector is the
+        number of states. A block that declares states but registers no kernel
+        runs on the interpreter, where ``execute()`` does its own integration.
+        See section 7 of ``docs/BLOCK_API.md``.
+
+        Must be a pure function of the parameters whose names do not start
+        with an underscore: a change to any other key does not trigger a
+        recompile.
+
+        Args:
+            params: the block's resolved parameter values (a copy).
+
+        Returns:
+            A non-empty 1-D array-like of finite numbers, or None (default)
+            for a block without continuous states.
+
+        Example::
+
+            def continuous_states(self, params):
+                return [params["position0"], params["velocity0"]]
+        """
+        return None
+
+    @property
+    def direct_feedthrough(self) -> bool:
+        """
+        Whether an output depends on the current input.
+
+        Read only for user blocks that declare ``continuous_states()``. Return
+        False when every output is a function of the states (and time) alone,
+        ``y = g(x)``. The compiled solver then knows the output before the
+        input, so a feedback loop through the block needs no algebraic-loop
+        solve. The default, True, is correct for every block.
+
+        Returns:
+            True if an output may depend on the current input.
+        """
+        return True
+
     @property
     def io_editable(self) -> Optional[str]:
         """
@@ -546,7 +591,14 @@ def block_contract_errors(cls: Any) -> List[str]:
             )
         )
 
-    for hook in ("draw_icon", "symbolic_execute"):
+    n_problems = len(problems)
+    direct_feedthrough = _read("direct_feedthrough")
+    if len(problems) == n_problems and not isinstance(direct_feedthrough, bool):
+        problems.append(
+            "direct_feedthrough must be True or False, got {!r}".format(direct_feedthrough)
+        )
+
+    for hook in ("draw_icon", "symbolic_execute", "continuous_states"):
         member = getattr(cls, hook, None)
         if member is not None and not callable(member):
             problems.append("{} must be a method when defined".format(hook))

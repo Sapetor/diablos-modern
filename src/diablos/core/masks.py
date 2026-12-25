@@ -39,7 +39,7 @@ is what its children see.
 
 import copy
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from diablos.core.i18n import tr, tr_noop
 from diablos.core.safe_eval import SafeEvalError, safe_expr
@@ -529,13 +529,14 @@ def resolve_mask_scope(
 
 
 def resolve_params_in_scope(
-    params: Dict[str, Any], scope: Optional[Dict[str, Any]]
+    params: Dict[str, Any], scope: Optional[Dict[str, Any]], keep: Sequence[str] = ()
 ) -> Dict[str, Any]:
     """Return a copy of ``params`` with expression strings resolved in ``scope``.
 
     Only public keys are touched, and only strings: an unresolvable string
     (a Scope label, a solver name, a workspace variable resolved later) is
-    kept verbatim, exactly like ``WorkspaceManager.resolve_params``.  With an
+    kept verbatim, exactly like ``WorkspaceManager.resolve_params``, and so are
+    the keys in ``keep`` (see ``workspace.option_keys``).  With an
     empty scope the input dict is returned unchanged, so diagrams without
     masks take a strictly identical path.
     """
@@ -543,7 +544,7 @@ def resolve_params_in_scope(
         return params
     resolved = dict(params)
     for key, value in params.items():
-        if key.startswith("_") or not isinstance(value, str):
+        if key.startswith("_") or key in keep or not isinstance(value, str):
             continue
         text = value.strip()
         if not text:

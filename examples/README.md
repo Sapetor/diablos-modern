@@ -155,6 +155,16 @@ rather than being smeared across an integration step. Widen the band and the
 cycle slows down; set `zero_crossing` to `off` in the simulation settings and
 the corners of the sawtooth soften.
 
+### [`bouncing_ball.diablos`](bouncing_ball.diablos)
+
+A ball dropped from 1 m that keeps 80% of its speed at each impact. Two
+`Integrator`s have **reset** set to `falling` and take the height as trigger. At
+an impact the velocity jumps to -0.8 times its value and the height to zero. The
+fast solver locates each impact: the first is at 0.4515 s and the second at
+1.1740 s, as `sqrt(2h/g)` and `(1 + 2e) sqrt(2h/g)` predict. The impacts
+accumulate at 4.06 s. Extend the run past that time to see the error that names
+the block and the time.
+
 ### [`nonlinear_blocks.diablos`](nonlinear_blocks.diablos)
 
 One sine wave fanned into `Saturation`, `Deadband`, `Hysteresis` and

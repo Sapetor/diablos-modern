@@ -80,3 +80,21 @@ def test_edit_ports_from_the_canvas_menu(window, monkeypatch, accept):
         assert mux.in_ports != 5
         assert len(canvas.history_manager.undo_stack) == undo_before
         assert canvas.dsim.dirty is False
+
+
+def test_edit_ports_removes_the_wires_of_the_removed_ports(window, monkeypatch):
+    canvas = window.canvas
+    mux = _block(canvas.dsim, "mux")
+    source = _block(canvas.dsim, "constant")
+    for port in (0, 1):
+        end = (mux.name, port, mux.in_coords[port])
+        canvas.dsim.model.add_line((source.name, 0, source.out_coords[0]), end)
+    assert {ln.dstport for ln in canvas.dsim.line_list if ln.dstblock == mux.name} == {0, 1}
+    monkeypatch.setattr(_FakeDialog, "accept", True)
+    monkeypatch.setattr(_FakeDialog, "values", {"inputs": 1})
+    monkeypatch.setattr(simulation_dialogs, "PortDialog", _FakeDialog)
+
+    canvas.menu_manager._edit_ports(mux)
+
+    assert {ln.dstport for ln in canvas.dsim.line_list if ln.dstblock == mux.name} == {0}
+    canvas._update_line_positions([mux.name])

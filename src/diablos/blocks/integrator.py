@@ -37,6 +37,50 @@ def resolve_method(method):
 SOLVE_IVP_METHODS = ["RK45", "RK23", "DOP853", "Radau", "BDF", "LSODA"]
 
 
+# Edges of the reset input that reset the state. The trigger is a two-level
+# signal, positive or not positive: "rising" is the change from <= 0 to > 0,
+# "falling" the change from > 0 to <= 0. A 0/1 pulse therefore has both edges,
+# and the value at the start of the run is never an edge by itself.
+RESET_EDGES = ["none", "rising", "falling", "either"]
+RESET_SOURCES = ["init_conds", "input"]
+
+_RESET_DIRECTIONS = {"rising": 1, "falling": -1, "either": 0}
+
+
+def has_reset(params):
+    """True when the Integrator's state is reset by a trigger input.
+
+    Files saved before the setting existed have no ``reset`` key: no reset.
+    """
+    return str((params or {}).get("reset", "none")) != "none"
+
+
+def resets_to_input(params):
+    """True when the reset value comes from the ``x0`` input port."""
+    return str((params or {}).get("reset_to", "init_conds")) == "input"
+
+
+def reset_direction(params):
+    """Trigger direction of the reset: +1 rising, -1 falling, 0 either edge."""
+    edge = str(params.get("reset", "none"))
+    source = str(params.get("reset_to", "init_conds"))
+    if edge not in _RESET_DIRECTIONS:
+        raise ValueError(f"unknown reset edge {edge!r}; use one of {', '.join(RESET_EDGES)}")
+    if source not in RESET_SOURCES:
+        raise ValueError(f"unknown reset_to {source!r}; use one of {', '.join(RESET_SOURCES)}")
+    return _RESET_DIRECTIONS[edge]
+
+
+def reset_value(value, size):
+    """``value`` as a new vector of ``size`` states; a scalar applies to all."""
+    x = np.array(value, dtype=float).ravel()
+    if x.size == 1:
+        return np.full(size, x[0])
+    if x.size != size:
+        raise ValueError(f"the reset value has {x.size} elements for {size} state(s)")
+    return x
+
+
 def _ivp_constant_rhs(t, y, u):
     """RHS for the SOLVE_IVP integrator strategy.
 
@@ -107,6 +151,27 @@ class IntegratorBlock(BaseBlock):
                 "type": "float",
                 "doc": "Sample time (-1=continuous, 0=inherited, >0=discrete)",
             },
+            "reset": {
+                "default": "none",
+                "type": "string",
+                "options": RESET_EDGES,
+                "show_if_missing": True,
+                "doc": (
+                    "Reset the state on an edge of the reset input. "
+                    "rising: from zero or negative to positive. "
+                    "falling: from positive to zero or negative. "
+                    "Any setting but none adds the reset port."
+                ),
+            },
+            "reset_to": {
+                "default": "init_conds",
+                "type": "string",
+                "options": RESET_SOURCES,
+                "show_if_missing": True,
+                "doc": (
+                    "Value the state takes at a reset: the initial condition, or the x0 input port."
+                ),
+            },
         }
 
     @property
@@ -137,6 +202,15 @@ class IntegratorBlock(BaseBlock):
             "\n  diagrams saved before the rename."
             "\n- SOLVE_IVP: hands each step to scipy.integrate.solve_ivp using the"
             "\n  method chosen in 'ivp_method'."
+            "\n\nReset (parameter 'reset', default none):"
+            "\n- rising, falling or either adds a scalar reset port. On that edge"
+            "\n  the state jumps to the initial condition, or to the x0 port when"
+            "\n  'reset_to' is input."
+            "\n- The compiled solver locates the edge and resets there. The"
+            "\n  interpreter sees the edge at the next time step, so its reset time"
+            "\n  has an error of up to one step."
+            "\n- x0 is read just before the reset: a Gain of -0.8 on the block's own"
+            "\n  output reverses a velocity at an impact."
             "\n\nUsage:"
             "\nFundamental block for building dynamic system models."
         )
@@ -144,6 +218,24 @@ class IntegratorBlock(BaseBlock):
     @property
     def inputs(self):
         return [{"name": "in", "type": "any"}]
+
+    def get_inputs(self, params=None):
+        """One port, plus ``reset`` and ``x0`` when the reset settings use them.
+
+        A subclass that overrides ``inputs`` keeps its own ports.
+        """
+        if type(self).inputs is not IntegratorBlock.inputs:
+            return self.inputs
+        ports = self.inputs
+        if has_reset(params):
+            ports.append({"name": "reset", "type": "any"})
+            if resets_to_input(params):
+                ports.append({"name": "x0", "type": "any"})
+        return ports
+
+    def all_inputs(self):
+        """The ports with every reset setting that adds one."""
+        return self.get_inputs({"reset": "either", "reset_to": "input"})
 
     @property
     def outputs(self):
@@ -165,7 +257,13 @@ class IntegratorBlock(BaseBlock):
 
         Returns:
             Dict of symbolic output expressions {0: u/s}
+
+        Raises:
+            ValueError: the state has an event-triggered reset, which has no
+                transfer function.
         """
+        if has_reset(params):
+            raise ValueError("an Integrator with an event-triggered state reset is not linear")
         try:
             from sympy import Symbol
         except ImportError:
@@ -176,6 +274,38 @@ class IntegratorBlock(BaseBlock):
 
         # Y(s) = U(s) / s (Laplace domain integrator)
         return {0: u / s}
+
+    def _apply_reset(self, inputs, params, method):
+        """Reset ``params["mem"]`` on a trigger edge; return whether it did.
+
+        The edge is the trigger's change since the previous step (for RK4, the
+        previous cycle: the stages in between are not samples). The step that
+        sees the edge does not integrate, so the reset value is the state at
+        the next time step.
+        """
+        if method == "RK4" and params["nb_loop"] != 0:
+            return params["_reset_step_"]
+        direction = reset_direction(params)
+        if inputs.get(1) is None:
+            raise ValueError("the reset input has no value")
+        positive = bool(np.ravel(np.asarray(inputs[1], dtype=float))[0] > 0.0)
+        previous = params.get("_reset_level_")
+        params["_reset_level_"] = positive
+        fired = (
+            previous is not None
+            and positive != previous
+            and (direction == 0 or (direction > 0) == positive)
+        )
+        params["_reset_step_"] = fired
+        if fired:
+            value = params["init_conds"]
+            if resets_to_input(params):
+                value = inputs.get(2)
+                if value is None:
+                    raise ValueError("the x0 input has no value")
+            mem = params["mem"]
+            params["mem"] = reset_value(value, mem.size).reshape(mem.shape)
+        return fired
 
     def execute(self, time, inputs, params, **kwargs):
         """
@@ -197,6 +327,7 @@ class IntegratorBlock(BaseBlock):
             params["mem_len"] = 5.0
             init_mgr.mark_initialized()
             params["aux"] = np.zeros_like(params["mem"])
+            params["_reset_level_"] = None
 
             if method == "RK4":
                 params["nb_loop"] = 0
@@ -241,6 +372,20 @@ class IntegratorBlock(BaseBlock):
                 init_mgr.reset()
                 return {"E": True, "error": f"Dimension mismatch in {params['_name_']}"}
 
+        u = inputs[0]
+        if has_reset(params):
+            try:
+                fired = self._apply_reset(inputs, params, method)
+            except ValueError as e:
+                return {"E": True, "error": f"{params.get('_name_', 'Integrator')}: {e}"}
+            if fired:
+                if method != "RK4":
+                    params["mem_list"].append(inputs[0])
+                    return {0: params["mem"], "E": False}
+                # RK4 finishes its four stages, all with a zero derivative, so
+                # the other blocks see the reset value from the second stage on.
+                u = np.zeros_like(inputs[0], dtype=float)
+
         # Integration by method
         if method == "FWD_EULER":
             params["mem"] += params["dtime"] * inputs[0]
@@ -253,7 +398,7 @@ class IntegratorBlock(BaseBlock):
             params["mem"] += 0.5 * params["dtime"] * (inputs[0] + params["mem_list"][-1])
         elif method == "RK4":
             K_list = params["RK45_Klist"]
-            K_list[params["nb_loop"]] = params["dtime"] * np.array(inputs[0], dtype=float)
+            K_list[params["nb_loop"]] = params["dtime"] * np.array(u, dtype=float)
             params["RK45_Klist"] = K_list
             K1, K2, K3, K4 = K_list
 

@@ -293,13 +293,19 @@ produced this design):
    this instant's input, so it cannot be pre-populated; it must run where its
    input is available. `PID` is always in this group.
 3. **`D = 0` state blocks** — strictly proper transfer functions, `StateSpace`
-   with `D = 0`, `Integrator`, `RateLimiter`, PDE blocks. Their outputs are
+   with `D = 0`, `Integrator`, `RateLimiter`, PDE blocks, and user blocks that
+   declare `continuous_states()` and `direct_feedthrough = False`. Their outputs are
    *pre-populated* as `C x` (exact, since `D u = 0`) before the sequence runs,
    which is what closes feedback loops; they execute last so their derivative
-   `dx = A x + B u` sees the already-computed algebraic inputs.
+   `dx = A x + B u` sees the already-computed algebraic inputs. A user block's
+   output is computed by its own kernel, called once up front for the output and
+   again in this group for the derivatives; if the two calls give different
+   outputs, the declaration is wrong and the run stops with an error.
 
 The classification is `_is_d0_state_block`, which reads the `D` matrix the
-compiler actually built rather than re-deriving it from parameters.
+compiler actually built rather than re-deriving it from parameters, and a user
+block's `direct_feedthrough` declaration. A user block with states that leaves
+it at `True` runs in the middle group.
 
 The **replay** that reconstructs Scope traces after the solve uses a different
 order again: a topological sort over *feedthrough edges only*, because a state
@@ -443,10 +449,12 @@ Deliberate exclusions, each with a reason in the code:
 | `Impulse`, and `Step` with `type == "impulse"` | modelled as a `dt * 1e-3`-wide rectangle, which an adaptive step can jump clean over — the response would silently vanish. |
 | `StateVariable` | performs a discrete update inside the RHS, keyed on a monotonic-time assumption `solve_ivp` violates (repeated, rejected and out-of-order probe times). |
 | `Hysteresis` **with detection off** | its latch is path-dependent, so it can only be part of an RHS if the mode is frozen inside each segment and flipped at a located instant. |
+| `Integrator` with `reset` set, **with detection off**, or under `Euler` / `RK4` | the reset is applied at a located edge, and these settings do not locate it. |
 | `FirstOrderHold`, `RateTransition`, and any rated block outside `ZeroOrderHold` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` and the four clocked stochastic blocks | no held output to compile; section 3. |
 | `TransportDelay` with `delay_time <= 0`, or under `Euler` / `RK4` | a zero delay would read its own unrecorded input; the fixed-step settings keep the interpreter, whose buffer is already a fixed-step scheme. |
 | `VariableTransportDelay` | its delay is a signal, so the breakpoints below cannot be known in advance. |
-| anything with no `@kernel` builder | including user blocks. |
+| anything with no `@kernel` builder | including user blocks. A user block with a kernel compiles; its ODE states come from `BaseBlock.continuous_states()` ([`BLOCK_API.md`](BLOCK_API.md), section 7). |
+| a user block that declares continuous states and has a discrete sample time | its states are not an ODE; only the interpreter steps `execute()` at the block's rate. |
 
 **Rated `PID` and `Derivative`.** On the compiled path each runs its own
 `execute()` at `t_k` on the inputs at `t_k` (with `dtime = Ts`) and holds the
@@ -544,6 +552,14 @@ the semantics in brief:
   chattering system never terminates. Latching blocks are unfrozen at the same
   moment. The event summary in the diagnostics carries `guard_tripped` and
   `guard_reason`.
+* **State resets.** An `Integrator` with `reset` set jumps its state at a located
+  edge of its reset input ([`FAST_SOLVER.md`](FAST_SOLVER.md#state-resets)). A
+  reset that cannot be applied, or resets that accumulate at a finite time, stop
+  the run with an error. The run does not continue without events, and the
+  interpreter does not take over, because either would produce a trace without
+  the resets or with resets at the wrong times. On the interpreter the edge is
+  the change of the trigger since the previous step, and the step that sees it
+  sets the state for the next step without integrating.
 * **Latched outputs in the replay.** The solve records every latch's mode at
   `t0` and after each located event (`EventSolveResult.mode_history`); the
   post-solve replay drives the holders from that record
@@ -559,8 +575,9 @@ the semantics in brief:
   turns detection off for one run; without the flag the file's own setting is
   used (`src/diablos/core/cli.py`).
 
-Turning detection off also removes `Hysteresis` from the compilable set, so a
-diagram containing one falls back to the interpreter.
+Turning detection off also removes `Hysteresis`, and an `Integrator` with a
+reset, from the compilable set, so a diagram containing one falls back to the
+interpreter.
 
 ---
 
@@ -697,8 +714,9 @@ into the engine via `update_sim_params()`.
 
 Solver-relevant settings that live **per block**, in `params`, and are saved with
 the block: `sampling_time` / `sample_time` (section 3), the `Integrator`'s
-`method` (section 5.1), `zero_crossing` (`"auto"` / `"off"`, section 7), and
-`init_conds`.
+`method` (section 5.1) and `reset` / `reset_to` (section 7), `zero_crossing`
+(`"auto"` / `"off"`, section 7), and `init_conds`. An `Integrator` from a file
+without `reset` has no reset and one input port.
 
 **Headless runs honour all of it.** `src/diablos/core/cli.py::run_diagram` pushes the file's
 `solver_method`, `rtol`, `atol` and `zero_crossing` onto the DSim before running;
@@ -722,6 +740,13 @@ the built-in defaults.)
   vector cannot be integrated with Euler in one block and RK4 in another; the
   run uses the method from Simulation settings and logs a warning naming every
   block whose setting it discarded.
+* **State resets are late on the interpreter.** Each reset has an error of up to
+  one step, and these add up: in `examples/bouncing_ball.diablos` the fourth
+  impact is 0.19 s late at `dt = 0.01` and 0.025 s late at `dt = 0.00125`. When
+  the time between edges is shorter than a step the interpreter misses them.
+* **No linear model or exported script for a state reset.** Linearization, trim,
+  transfer-function extraction and the Python export raise an error that names
+  the `Integrator`.
 * **`ceil` / `floor` in `MathFunction` contribute no events** — an unbounded
   event train at every integer.
 * **Compiled and interpreted transients differ** for state-heavy diagrams (the

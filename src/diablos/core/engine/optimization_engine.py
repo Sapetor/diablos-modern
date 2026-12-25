@@ -351,6 +351,10 @@ class OptimizationEngine:
 
                     # Run batch simulation
                     self.dsim.execution_batch()
+                    if self.dsim.engine.compiled_run_rejected:
+                        # No trajectory was recorded; do not score an empty one.
+                        logger.warning("Simulation failed: %s", self.dsim.error_msg)
+                        return 1e10
 
                 except Exception as e:
                     logger.error(f"Simulation failed: {e}")
