@@ -84,3 +84,29 @@ def test_sync_rewrite_is_byte_identical(tmp_path):
         "tree dirty and fail `ruff format --check`."
     )
     assert changed is False, "sync reported a change while the bytes are identical"
+
+
+@pytest.mark.unit
+def test_sync_writes_lf_line_endings(tmp_path):
+    """A sync that has something to write must write LF on every platform.
+
+    ``.gitattributes`` pins ``*.py`` to ``eol=lf``, but a text-mode write on
+    Windows translates every newline to CRLF. The test above cannot see that:
+    the tool returns before writing when the registry is current, and text-mode
+    reads fold CRLF back to LF. Start from a stale copy so the write happens,
+    and compare bytes. Only a Windows run can fail here.
+    """
+    tool = _load_sync_tool()
+    loader_path = os.path.join(_PROJECT_ROOT, "src", "diablos", "core", "block_loader.py")
+    with open(loader_path, "rb") as f:
+        original = f.read().replace(b"\r\n", b"\n")
+
+    modules = tool.scan_block_modules()
+    stale = original.replace(f'    "{modules[0]}",\n'.encode(), b"", 1)
+    assert stale != original, "could not build a stale copy of block_loader.py"
+
+    scratch = tmp_path / "block_loader.py"
+    scratch.write_bytes(stale)
+
+    assert tool.update_block_loader(modules, path=str(scratch)) is True
+    assert scratch.read_bytes() == original

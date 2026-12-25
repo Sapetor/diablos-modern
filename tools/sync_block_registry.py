@@ -104,7 +104,8 @@ def update_block_loader(modules, path=BLOCK_LOADER):
         print("block_loader.py: already up to date")
         return False
 
-    with open(path, "w") as f:
+    # Explicit LF: text mode on Windows would write CRLF, against .gitattributes.
+    with open(path, "w", newline="\n") as f:
         f.write(updated)
     print(f"block_loader.py: updated _BLOCK_MODULES ({len(modules)} modules)")
     return True
