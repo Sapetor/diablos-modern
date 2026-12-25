@@ -22,6 +22,7 @@ live ``np.memmap`` stops Windows from deleting the file.
 """
 
 import logging
+import math
 import mmap
 import os
 import struct
@@ -130,9 +131,10 @@ class DiskTraces:
         with open(self.path, "rb") as fh:
             mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
             try:
-                mapped = np.frombuffer(
-                    mm, _DTYPE, count=int(np.prod(self._file_shape)), offset=HEADER_BYTES
-                ).reshape(self._file_shape)
+                # Not np.prod: it wraps at 2**31 with numpy 1.x on Windows.
+                count = math.prod(self._file_shape)
+                mapped = np.frombuffer(mm, _DTYPE, count=count, offset=HEADER_BYTES)
+                mapped = mapped.reshape(self._file_shape)
                 part = mapped[:, self._column, : self._length][key]
                 if isinstance(part, np.ndarray):
                     return np.array(part, dtype=float, order="C")

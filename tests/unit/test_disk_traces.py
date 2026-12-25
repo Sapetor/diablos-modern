@@ -472,8 +472,14 @@ def test_cancelled_run_keeps_a_partial_result_without_a_finished_file(qapp, tmp_
         np.load(out / "traces.npy.part")
     (sig,) = res["signals"].values()
     (want,) = MonteCarloRunner(dsim).run(n, **MC)["signals"].values()
-    _same_bytes(sig["runs"][:2], want["runs"][:2])
-    assert sig["runs"].shape[0] == k
+    # A cancelled pool may skip a run that was still in flight, so find out
+    # which run each row is instead of assuming the first k.
+    run_of = {row.tobytes(): i for i, row in enumerate(want["runs"])}
+    assert len(run_of) == n and sig["runs"].shape == (k, want["runs"].shape[1])
+    kept = [run_of[row.tobytes()] for row in sig["runs"]]
+    assert kept == sorted(set(kept))
+    if workers == 1:
+        assert kept == list(range(k))
     _same_bytes(sig["p50"], np.percentile(np.asarray(sig["runs"]), 50, axis=0))
 
 
@@ -529,6 +535,25 @@ def test_short_writes_and_a_full_disk(tmp_path):
     assert whole.data == data
     with pytest.raises(OSError):
         ts._write_all(Raw(10), data)
+
+
+def test_element_count_does_not_wrap_at_32_bits(tmp_path, monkeypatch):
+    """numpy 1.x on Windows multiplies 32-bit integers in np.prod.
+
+    The file would need 40 GiB, so its contents are faked: every value is 1.5.
+    """
+    shape = (2000, 3, 900_000)
+    path = tmp_path / "traces.npy"
+    path.write_bytes(ts._npy_header(shape))
+    real_prod = np.prod
+    monkeypatch.setattr(
+        np, "prod", lambda a, **k: real_prod(np.asarray(a, np.int32), dtype=np.int32)
+    )
+    monkeypatch.setattr(
+        np, "frombuffer", lambda buf, dtype, count, offset: np.broadcast_to(np.float64(1.5), count)
+    )
+    view = DiskTraces(str(path), shape, 1, 900_000)
+    assert view[1999, 899_999] == 1.5
 
 
 def test_header_is_what_numpy_writes_for_large_shapes(tmp_path):
