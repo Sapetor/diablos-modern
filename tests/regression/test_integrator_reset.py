@@ -960,6 +960,28 @@ def test_a_mask_parameter_named_like_an_option_does_not_change_the_setting():
     assert resolved["init_conds"] == 5.0
 
 
+@pytest.mark.parametrize("solver", ["compiled", "interpreter"])
+def test_a_masked_reset_runs_with_a_parameter_named_like_an_option(solver):
+    from diablos.core.masks import set_mask
+
+    d, name = _reset_in_a_subsystem(init_conds="falling")
+    subsystem = next(blk for blk in d.dsim.blocks_list if blk.name == name)
+    mask = {
+        "name": "Ramp",
+        "category": "User Library",
+        "parameters": [{"name": "falling", "type": "float", "default": 2.0, "doc": ""}],
+    }
+    set_mask(subsystem, mask)
+    r = d.run(t=1.5, solver=solver)
+    assert r.engine == solver
+    assert _trace(r, "x")[0] == 2.0
+    assert _trace(r, "x")[-1] == pytest.approx(2.5, abs=0.011)
+    # What the engine itself resolves on the block, before flattening.
+    inner = next(blk for blk in subsystem.sub_blocks if blk.name == "x")
+    assert inner.exec_params["reset"] == "falling"
+    assert inner.exec_params["init_conds"] == 2.0
+
+
 # --------------------------------------------------------------- refusals
 
 
@@ -998,6 +1020,35 @@ def test_python_export_refuses():
     dsim = from_builder(_ramp("falling")).dsim
     with pytest.raises(CodegenUnsupportedError, match=r"x \(Integrator\).*state reset"):
         generate_python_script(dsim.blocks_list, dsim.line_list)
+
+
+def test_python_export_ignores_a_variable_named_like_an_option():
+    from diablos.core.export.python_codegen import generate_python_script
+
+    b = DiagramBuilder(sim_time=1.0, sim_dt=0.01)
+    _constant(b, "u", 1.0)
+    _integrator(b, "x", "u", init_conds="none")
+    _scope(b, "x")
+    d = from_builder(b)
+    d.set_variable("none", 2.0)
+    script = generate_python_script(
+        d.dsim.blocks_list, d.dsim.line_list, workspace=d.dsim.workspace
+    )
+    assert "2.0" in script  # init_conds is an expression and does use the variable
+
+
+def test_the_optimizer_does_not_score_a_run_that_was_rejected(monkeypatch):
+    from diablos.core.engine.optimization_engine import OptimizationEngine
+
+    dsim = from_builder(_ball(0.5)).dsim
+    dsim.sim_time, dsim.sim_dt, dsim.execution_time = 2.0, 0.01, 2.0
+    engine = OptimizationEngine(dsim=dsim)
+    monkeypatch.setattr(engine, "compute_cost", lambda: 0.0)
+    objective = engine.create_objective([], {"verbose": False})
+    assert objective(np.zeros(0)) == 1e10
+    assert dsim.engine.compiled_run_rejected
+    dsim.sim_time = dsim.execution_time = 1.0  # ends before the impacts accumulate
+    assert objective(np.zeros(0)) == 0.0
 
 
 # ---------------------------------------------------------------- example
