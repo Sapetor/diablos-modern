@@ -742,7 +742,8 @@ class ModernDiaBloSWindow(QMainWindow):
             return
 
         try:
-            source = PythonCodeGenerator.from_dsim(self.dsim, diagram_name=diagram_name).generate()
+            generator = PythonCodeGenerator.from_dsim(self.dsim, diagram_name=diagram_name)
+            source = generator.generate()
         except CodegenError as exc:
             # Unsupported blocks / algebraic loops: say which, don't write a
             # half-working script.
@@ -777,6 +778,14 @@ class ModernDiaBloSWindow(QMainWindow):
             tr("Exported Python script: {name}", name=name),
             "\U0001f40d " + tr("Exported {name}", name=name),
         )
+        if generator.warnings:
+            QMessageBox.warning(
+                self,
+                tr("Export Python Script"),
+                tr("The script was written, with warnings:")
+                + "\n\n"
+                + "\n\n".join(generator.warnings),
+            )
 
     def _notify(self, status, toast=None):
         """Set the status-bar message and (optionally) show a toast."""

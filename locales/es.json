@@ -1562,6 +1562,7 @@
   "Manual Switch": "Interruptor manual",
   "Open loop": "Lazo abierto",
   "Analyze as wired": "Analizar con las conexiones actuales",
+  "The script was written, with warnings:": "El script se escribió, con advertencias:",
   "The selected return defines both signals. Diagram wiring stays unchanged.": "El retorno seleccionado define ambas señales. Se conservan las conexiones del diagrama.",
   "Margins require an open loop.": "Los márgenes requieren un lazo abierto.",
   "Lower limit.": "Límite inferior.",
