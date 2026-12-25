@@ -258,6 +258,7 @@ class HistoryManager:
                 block_data = {
                     "name": block.name,
                     "block_fn": block.block_fn,
+                    "sid": block.sid,
                     "coords": (block.left, block.top, block.width, block.height_base),
                     "color": block.b_color.name()
                     if hasattr(block.b_color, "name")
@@ -383,9 +384,10 @@ class HistoryManager:
                 f"restored block will have no block_instance."
             )
 
-        # Extract sid from name (e.g., "step0" -> 0)
+        # A block's name need not be its type plus its number: diagrams built
+        # from a script name blocks freely.
         name = block_data["name"]
-        sid = int(name[len(block_fn) :]) if len(name) > len(block_fn) else 0
+        sid = block_data["sid"]
 
         block = DBlock(
             block_data["block_fn"],
@@ -407,6 +409,7 @@ class HistoryManager:
         # Restore selection state and original name
         block.selected = block_data.get("selected", False)
         block.name = name
+        block.params["_name_"] = name
         # The flipped setter re-lays the ports, so set it after construction.
         block.flipped = bool(block_data.get("flipped", False))
         return block

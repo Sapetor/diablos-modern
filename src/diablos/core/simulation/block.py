@@ -745,6 +745,9 @@ class DBlock:
         if new_params:
             missing = self.params_missing_from_file()
             for key, value in new_params.items():
+                if key in missing and key not in self.init_params_list:
+                    # saving_params() writes only the keys listed here.
+                    self.init_params_list.append(key)
                 if key in self.params or key in missing:
                     self.params[key] = value
 

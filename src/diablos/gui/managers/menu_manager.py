@@ -718,6 +718,7 @@ class MenuManager:
         values = dialog.get_values()
         self.canvas._push_undo("Edit Ports")
         block.change_port_numbers(values)
+        self.canvas.dsim.model.remove_lines_without_port(block)
         self.canvas.update()
         self.canvas.dsim.dirty = True
 

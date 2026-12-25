@@ -217,11 +217,16 @@ class IntegratorBlock(BaseBlock):
 
     @property
     def inputs(self):
-        return self.get_inputs()
+        return [{"name": "in", "type": "any"}]
 
     def get_inputs(self, params=None):
-        """One port, plus ``reset`` and ``x0`` when the reset settings use them."""
-        ports = [{"name": "in", "type": "any"}]
+        """One port, plus ``reset`` and ``x0`` when the reset settings use them.
+
+        A subclass that overrides ``inputs`` keeps its own ports.
+        """
+        if type(self).inputs is not IntegratorBlock.inputs:
+            return self.inputs
+        ports = self.inputs
         if has_reset(params):
             ports.append({"name": "reset", "type": "any"})
             if resets_to_input(params):

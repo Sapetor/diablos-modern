@@ -106,6 +106,7 @@ class PropertyController:
                         block.update_Block()
                         block.params["_inputs_"] = block.in_ports
                         block.params["_outputs_"] = block.out_ports
+                        canvas.dsim.model.remove_lines_without_port(block)
                         canvas.dsim.dirty = True
                         canvas.update()
                         return
@@ -130,6 +131,7 @@ class PropertyController:
                     pre_state = history.capture_snapshot()
                     old_value = copy.deepcopy(block.params.get(prop_name))
                     block.update_params({prop_name: converted_value})
+                    canvas.dsim.model.remove_lines_without_port(block)
                     if _differs(old_value, block.params.get(prop_name)):
                         history.push_snapshot(pre_state, "Edit Parameter")
                     canvas.dsim.dirty = True

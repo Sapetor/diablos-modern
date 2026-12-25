@@ -1,6 +1,7 @@
 """Regression tests for undo/redo, driving the real window and canvas offscreen."""
 
 import gc
+from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QPoint
@@ -179,3 +180,61 @@ def test_undo_with_empty_stack_returns_false_and_no_toast(window):
     window.undo_action()
     window.redo_action()
     assert shown == []
+
+
+EXAMPLES = Path(__file__).parent.parent.parent / "examples"
+
+
+@pytest.fixture
+def bouncing_ball(window):
+    window.open_diagram(str(EXAMPLES / "bouncing_ball.diablos"))
+    assert len(window.canvas.dsim.line_list) == 9
+    return window
+
+
+def test_undo_works_for_blocks_named_freely(bouncing_ball):
+    """The Gain is named ``restitution``: its name is not its type and a number."""
+    canvas = bouncing_ball.canvas
+    before = {b.name: (b.sid, b.params["_name_"]) for b in canvas.dsim.blocks_list}
+    assert "restitution" in before
+    name = canvas.dsim.blocks_list[0].name
+    username = _get(canvas, name).username
+    bouncing_ball._on_property_changed(name, "_username_", "zzz")
+    assert canvas.undo() is True
+    assert _get(canvas, name).username == username
+    assert {b.name: (b.sid, b.params["_name_"]) for b in canvas.dsim.blocks_list} == before
+
+
+@pytest.mark.parametrize(
+    "key, value, ports", [("reset", "none", {0}), ("reset_to", "init_conds", {0, 1})]
+)
+def test_turning_a_wired_reset_off_removes_its_wires(bouncing_ball, tmp_path, key, value, ports):
+    from diablos.core.api import load
+
+    def wired(line_list):
+        return {ln.dstport for ln in line_list if ln.dstblock == "position"}
+
+    canvas = bouncing_ball.canvas
+    bouncing_ball._on_property_changed("position", key, value)
+    assert _get(canvas, "position").in_ports == len(ports)
+    assert wired(canvas.dsim.line_list) == ports
+    canvas._update_line_positions(["position"])
+
+    path = tmp_path / "off.diablos"
+    dsim = canvas.dsim
+    assert dsim.file_service.save_to_file(dsim.file_service.serialize(), str(path))
+    assert wired(load(str(path)).dsim.line_list) == ports
+
+    assert canvas.undo() is True
+    assert _get(canvas, "position").in_ports == 3
+    assert wired(canvas.dsim.line_list) == {0, 1, 2}
+
+
+def test_reducing_the_port_count_removes_the_wires_of_the_removed_ports(window):
+    canvas = window.canvas
+    src = _add(canvas, "Constant", 0, 100)
+    dst = _add(canvas, "Mux", 300, 100)
+    canvas.dsim.model.add_line((src.name, 0, src.out_coords[0]), (dst.name, 1, dst.in_coords[1]))
+    window._on_property_changed(dst.name, "_inputs_", 1)
+    assert not any(ln.dstblock == dst.name for ln in canvas.dsim.line_list)
+    canvas._update_line_positions([dst.name])

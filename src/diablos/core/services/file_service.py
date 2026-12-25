@@ -434,7 +434,33 @@ class FileService:
                 if line.dstblock in from_block_names and not getattr(line, "hidden", False):
                     line.hidden = True
 
+        self._drop_lines_without_port(blocks, lines)
         return sim_params, blocks, lines
+
+    @staticmethod
+    def _drop_lines_without_port(blocks: List[Any], lines: List[Any]) -> None:
+        """Remove visible wires on ports their block does not have, in place.
+
+        A block whose parameters set its ports (``get_inputs``) may have been
+        saved with wires on ports that its settings no longer give it, e.g.
+        after ``Diagram.set_param(name, "reset", "none")``. Laying out such a
+        wire fails, which used to abort the whole load.
+        """
+        inputs = {b.name: max(b.in_ports, len(b.in_coords)) for b in blocks}
+        outputs = {b.name: max(b.out_ports, len(b.out_coords)) for b in blocks}
+        kept = []
+        for line in lines:
+            if getattr(line, "hidden", False) or (
+                line.dstport < inputs.get(line.dstblock, float("inf"))
+                and line.srcport < outputs.get(line.srcblock, float("inf"))
+            ):
+                kept.append(line)
+            else:
+                logger.warning(
+                    f"Dropping the wire {line.srcblock}:{line.srcport} -> "
+                    f"{line.dstblock}:{line.dstport}: the block has no such port"
+                )
+        lines[:] = kept
 
     def commit_loaded_data(self, blocks: List[Any], lines: List[Any]) -> None:
         """Replace the model's diagram with ``blocks``/``lines`` built by

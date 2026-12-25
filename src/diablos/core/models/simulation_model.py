@@ -585,6 +585,24 @@ class SimulationModel:
             self.dirty = True
             logger.debug(f"Removed line {line.name}")
 
+    def remove_lines_without_port(self, block: DBlock) -> List[DLine]:
+        """Remove the wires on ports ``block`` no longer has, and return them.
+
+        Call this after an edit that can take ports away. A wire left on such a
+        port has no end point, and a file saved with it cannot be opened.
+        """
+        stale = [
+            line
+            for line in self.line_list
+            if (line.dstblock == block.name and line.dstport >= block.in_ports)
+            or (line.srcblock == block.name and line.srcport >= block.out_ports)
+        ]
+        for line in stale:
+            self.remove_line(line)
+        if stale:
+            logger.info(f"Removed {len(stale)} wire(s) from removed ports of {block.name}")
+        return stale
+
     def clear_all(self) -> None:
         """Clear all blocks and lines from the diagram, reset dirty flag."""
         self.blocks_list.clear()
