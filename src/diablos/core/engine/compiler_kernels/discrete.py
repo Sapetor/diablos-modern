@@ -28,6 +28,7 @@ import copy
 import numpy as np
 from scipy import signal
 
+from diablos.blocks.input_helpers import SAMPLE_TIME_EPS
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.compiler_kernels import kernel
@@ -74,15 +75,19 @@ def is_sampled_block(block) -> bool:
 def is_strictly_proper(block) -> bool:
     """True when a sampled block's output y[k] does not depend on u[k].
 
-    Such a block (D = 0, or an Integrator, which holds its pre-advance state)
-    has its output ready at the sample instant before any input is read. The
-    discretization of a rated TranFn/StateSpace is a zero-order hold, which
-    keeps the continuous D.
+    Such a block (D = 0, an Integrator, which holds its pre-advance state, or a
+    NetworkChannel whose packets all take a positive time) has its output ready
+    at the sample instant before any input is read. The discretization of a
+    rated TranFn/StateSpace is a zero-order hold, which keeps the continuous D.
     """
     fn = canonical_fn(block.block_fn)
     params = runtime_params(block)
     if fn == "Integrator":
         return True
+    if fn == "Networkchannel":
+        # The block swaps an inverted window, so the shorter delay counts.
+        delays = float(params.get("min_delay", 0.0)), float(params.get("max_delay", 0.1))
+        return min(delays) > SAMPLE_TIME_EPS
     if fn in ("Discretetranfn", "TransferFcn"):
         D = signal.tf2ss(params["numerator"], params["denominator"])[3]
     elif fn in ("Discretestatespace", "StateSpace"):
@@ -177,13 +182,18 @@ def _latch(holder, out):
 def _peek(holder, t, inputs):
     """The block's checked ``output_only`` result: y[k] before the state advances."""
     block = holder["block"]
+    params = holder["params"]
+    if canonical_fn(block.block_fn) in STOCHASTIC_FNS:
+        # These ignore ``output_only``: the call would draw a random number and
+        # queue a packet, so it runs on a copy.
+        params = copy.deepcopy(params)
     return _checked(
         block,
         t,
         block.block_instance.execute(
             time=t,
             inputs=inputs,
-            params=holder["params"],
+            params=params,
             output_only=True,
             next_add_in_memory=False,
             dtime=holder["ts"],
