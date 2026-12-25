@@ -49,8 +49,10 @@ checkable (2026-10-02 pass noted per item).
   without a continuous state reads feedback from the instant before. For
   `G(z) = 1/(z - 0.5)` under unit feedback the exact `y[k+1] = 1 - 0.5 y[k]`
   gives 0, 1, 0.5, 0.75 (the interpreter agrees); the fast solver gives 0, 1,
-  1.5, 0.75. A single block looping back on itself is affected too, and that
-  one exports, with the same late feedback. Likely fix: publish the strictly proper
+  1.5, 0.75. A single block looping back on itself is affected too. That case
+  exports with the same late feedback and a warning, because it exported before
+  cycles were examined; a sampled RK4 Integrator, new to the exporter, is
+  refused. Likely fix: publish the strictly proper
   outputs (`C x`, a rated Integrator's held state) before any update at the
   instant. Then lift the refusal in `PythonCodeGenerator._sample_update_order`
   (`TestSampledCycleRefusal` in `tests/unit/test_python_codegen.py` fails when
@@ -59,6 +61,16 @@ checkable (2026-10-02 pass noted per item).
   (found 2026-12-25). Both solvers call it once per sample with `dtime = Ts`
   and it needs four calls per step, so a unit input reaches 0.3 at t = 1.2 with
   Ts = 0.1. The exporter reproduces this and warns.
+- [ ] **Two crashes in exported scripts of sampled diagrams** (found
+  2026-12-25, both older than the delay export). (1) A run whose last sample
+  instant falls after the last output point (T = 1.05, dt = 0.1, or `--time
+  1.05`) stops with `'list' object has no attribute 'size'` when the diagram
+  has a continuous state. (2) A sampled FWD_EULER/BWD_EULER/TUSTIN Integrator
+  with a scalar `init_conds` and a vector input fails in `scope_traces`. The
+  app runs both. Both are fixed for diagrams with a TransportDelay or a sampled
+  RK4 Integrator (`PythonCodeGenerator._is_new_export`); the older scripts were
+  to stay byte-identical. Decide whether to change them, then drop that
+  property.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:
@@ -69,7 +81,12 @@ checkable (2026-10-02 pass noted per item).
   a Pade approximation), and breakpoints at delayed source edges: only `k*tau`
   and the edge itself are breakpoints, so a 10 ms pulse delayed by 3 s into an
   Integrator is stepped over (found 2026-12-25; the exported script does the
-  same). Python export done 2026-12-25: same scheme, transcribed into the
+  same). Two compiled runs with a delay fail (found 2026-12-25): a Saturation
+  or Abs whose input stays exactly on its corner (Constant 0.5 into a limit of
+  0.5) trips the zero-crossing guard, which has no fallback with delays (the
+  exported script runs it); and a vector through two delays in series raises
+  "inhomogeneous shape" when the scalar initial value meets the vector (the
+  script fails too). Python export done 2026-12-25: same scheme, transcribed into the
   script; `TestDelayExport` in `tests/unit/test_python_codegen.py`.
 - [x] **Compiled RateLimiter started at 0** (2026-10-10). The block latches
   its first input, `y(0) = u(0)`, unknown when `_alloc_rate_limiter` allocates
