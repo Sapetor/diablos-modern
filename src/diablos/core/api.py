@@ -286,7 +286,8 @@ class Diagram:
 
         ``keep_traces=False`` keeps only the streamed statistics (``p5``/``p50``
         /``p95`` are then ``None``); an int K keeps a sample of K runs.
-        ``workers > 1`` runs in that many processes, with identical results.
+        ``workers > 1`` runs in that many processes, with identical results; a
+        script must then make the call under ``if __name__ == "__main__":``.
         ``trace_dir`` writes the kept traces to ``traces.npy`` in that folder
         instead of holding them in memory; ``runs`` then reads them from there.
         ``checkpoint_dir`` saves the progress every ``checkpoint_every`` runs:
@@ -328,7 +329,7 @@ class Diagram:
         per-value ``metrics``; 2-D: a metric grid). The diagram's parameters
         are restored afterwards. ``keep_traces=False`` drops the 1-D response
         family (2-D sweeps never keep traces); ``workers > 1`` runs in that
-        many processes, with identical results. ``trace_dir`` writes the 1-D
+        many processes, as in :meth:`monte_carlo`. ``trace_dir`` writes the 1-D
         family to ``traces.npy`` in that folder instead of holding it in memory.
         ``checkpoint_dir`` and ``checkpoint_every`` make the sweep resumable, as
         in :meth:`monte_carlo`.

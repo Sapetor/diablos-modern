@@ -151,7 +151,9 @@ also draws a parameter per run. Both runners restore the diagram's parameters
 when they finish. For large studies, `workers=4` runs in four processes (results
 are identical to `workers=1`) and `keep_traces=False` keeps only the streamed
 statistics -- mean, std, min/max and per-run metrics, without the percentile
-bands, which need every trace. The result dictionaries are the ones the Analysis windows show;
+bands, which need every trace. In a script, put the code that uses `workers`
+under `if __name__ == "__main__":`. Each worker process imports the script again,
+and without that guard the call fails with `BrokenProcessPool`. The result dictionaries are the ones the Analysis windows show;
 [Analysis & Experiments](analysis.md) describes them.
 
 ### Traces on disk
@@ -199,8 +201,13 @@ progress, and repeating the same call continues where the last one stopped:
 
 ```python
 # study.py: after a crash, Ctrl+C or a reboot, run the same script again
-ens = sim.monte_carlo(2000, seed=1, workers=4,
-                      checkpoint_dir="study1", checkpoint_every=20)
+from diablos.api import load
+
+if __name__ == "__main__":                         # required with workers > 1
+    sim = load("examples/monte_carlo_robustness.diablos")
+    ens = sim.monte_carlo(2000, seed=1, workers=4,
+                          checkpoint_dir="study1", checkpoint_every=20)
+    print(ens["n_ok"], "runs succeeded")
 ```
 
 - The result is bit-identical to that of an uninterrupted run. The checkpoint
@@ -223,8 +230,9 @@ ens = sim.monte_carlo(2000, seed=1, workers=4,
   recolouring blocks does not matter, and `workers` and `checkpoint_every` may
   change between calls.
 - A damaged checkpoint, or a missing or foreign trace file, also raises
-  `CheckpointError` instead of starting again. To start again, delete the files
-  or choose another folder.
+  `CheckpointError` instead of starting again. This includes repeating the call
+  with a different `trace_dir`: pass the folder of the interrupted call. To start
+  again, delete the files or choose another folder.
 - All sampler values are drawn before the first run. A callable sampler must
   return the same values for the same `rng`, otherwise the checkpoint is
   rejected.

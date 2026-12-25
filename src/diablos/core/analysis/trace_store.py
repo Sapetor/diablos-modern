@@ -240,9 +240,11 @@ class TraceStore:
     def _reopen(self, rows, names, width):
         if os.path.lexists(self.path):
             raise CheckpointError(
-                f"The traces in {self.path} are already complete, but the process stopped "
-                "before it returned the result. To run the experiment again, use other "
-                "folders or delete the traces and the checkpoint."
+                f"{self.path} already holds finished traces, but the checkpoint is of an "
+                "unfinished experiment. If they belong to another experiment, keep them and "
+                "repeat the call with the trace_dir of the interrupted one. If they are from "
+                "this experiment, the process stopped before it returned the result; to run "
+                "it again, use other folders or delete the traces and the checkpoint."
             )
         try:
             fh = open(self.part_path, "r+b", buffering=0)

@@ -18,8 +18,11 @@ import gzip
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -972,7 +975,7 @@ def test_trace_file_must_match_the_checkpoint(diagram, tmp_path, monkeypatch):
     rejected("does not belong")
     part.write_bytes(good)
     (ck / "traces.npy").write_bytes(b"finished")
-    rejected("already complete")
+    rejected("already holds finished traces")
     (ck / "traces.npy").unlink()
 
     # Rows written after the checkpoint, the last one cut short.
@@ -989,6 +992,26 @@ def test_first_rows_lost_before_any_checkpoint_counted_them(diagram, tmp_path, s
     head = (b"DIABLOS-PARTIAL\0" + token.encode()).ljust(128, b"\0") + bytes(range(72))
     (ck / "traces.npy.part").write_bytes(head[:size])
     _assert_same_result(_ensemble(diagram, checkpoint_dir=ck), _ensemble(diagram))
+
+
+def test_resume_into_a_folder_with_finished_traces(diagram, product, tmp_path, monkeypatch):
+    """The error names the changed trace_dir, and both experiments stay intact."""
+    finished, mine = tmp_path / "finished", tmp_path / "mine"
+    _ensemble(diagram, trace_dir=finished)
+    before = (finished / "traces.npy").read_bytes()
+    ck = tmp_path / "ck"
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(product, progress_cb=_stop_after(2), checkpoint_dir=ck, trace_dir=mine)
+    with monkeypatch.context() as m:
+        _assert_rejected(
+            m,
+            ck,
+            "belong to another experiment, keep them .* trace_dir of the interrupted",
+            lambda: _sweep(product, checkpoint_dir=ck, trace_dir=finished),
+        )
+    assert (finished / "traces.npy").read_bytes() == before
+    assert _listing(finished) == FINISHED
+    _assert_same_result(_sweep(product, checkpoint_dir=ck, trace_dir=mine), _sweep(product))
 
 
 def test_failed_final_rename_can_be_resumed(diagram, tmp_path, monkeypatch):
@@ -1015,6 +1038,25 @@ def test_failed_final_rename_can_be_resumed(diagram, tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------- public API
+def test_documented_script_runs(tmp_path):
+    """The study.py of the user guide works as a file, with its worker processes."""
+    root = Path(__file__).resolve().parents[2]
+    guide = (root / "docs" / "user-guide" / "python-api.md").read_text(encoding="utf-8")
+    (code,) = re.findall(r"```python\n(# study\.py.*?)```", guide, flags=re.S)
+    assert "workers=4" in code
+    (example,) = re.findall(r'load\("(.*?)"\)', code)
+    (tmp_path / "examples").mkdir()
+    shutil.copy(root / example, tmp_path / example)
+    script = tmp_path / "study.py"
+    script.write_text(code.replace("monte_carlo(2000", "monte_carlo(3"), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(script)], cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "3 runs succeeded" in proc.stdout
+    assert _listing(tmp_path / "study1") == []
+
+
 def test_public_api(diagram, product, tmp_path, monkeypatch):
     import diablos.api
     import diablos.core.api
