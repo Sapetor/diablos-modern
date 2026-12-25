@@ -14,6 +14,7 @@ The expected values come from the same call without ``checkpoint_dir``, from an
 accumulator that was never saved, or from numbers computed in the test.
 """
 
+import gzip
 import hashlib
 import json
 import os
@@ -164,6 +165,18 @@ def test_monte_carlo_resumes_exactly(diagram, tmp_path, monkeypatch, at, keep, o
         assert type(res["runs"]) is np.ndarray
 
 
+def test_repeating_a_completed_study(diagram, tmp_path):
+    """Without trace_dir it is a new study; finished traces are never replaced."""
+    out = tmp_path / "out"
+    want = _ensemble(diagram, checkpoint_dir=out)
+    _assert_same_result(_ensemble(diagram, checkpoint_dir=out), want)
+    _ensemble(diagram, checkpoint_dir=out, trace_dir=out)
+    before = (out / "traces.npy").read_bytes()
+    with pytest.raises(FileExistsError, match="already holds traces"):
+        _ensemble(diagram, checkpoint_dir=out, trace_dir=out)
+    assert _listing(out) == FINISHED and (out / "traces.npy").read_bytes() == before
+
+
 def test_every_interruption_of_one_ensemble(diagram, tmp_path):
     """Stopped in every session, in one folder used for both kinds of files."""
     want = _ensemble(diagram)
@@ -238,7 +251,8 @@ def test_resume_with_a_process_pool(diagram, tmp_path, first, second):
     kw = dict(checkpoint_dir=ck, checkpoint_every=2)
     with pytest.raises(KeyboardInterrupt):
         _ensemble(diagram, progress_cb=_stop_after(4), workers=first, **kw)
-    assert 0 < _next_index(ck) <= 4
+    # A pool may finish later runs before run 0, so 0 is possible too.
+    assert 0 <= _next_index(ck) <= 4
     got = _ensemble(diagram, workers=second, **kw)
     _assert_same_result(got, _ensemble(diagram))
     assert _listing(ck) == []
@@ -618,6 +632,171 @@ def test_edited_user_block_is_rejected(qapp, tmp_path, monkeypatch):
     source.write_text(code)
     (sig,) = ensemble()["signals"].values()
     np.testing.assert_allclose(sig["mean"], 3.0)
+
+
+def _write_series(path, value):
+    path.write_text(f"t,u,y\n0,1,{value}\n0.5,1,{value}\n1,1,{value}\n")
+
+
+def _file_diagram(folder, data_file, block_fn="FromFile"):
+    """Path of a <data block> -> Gain -> Scope diagram."""
+    b = DiagramBuilder()
+    f = b.add_block(block_fn, 50, 100, params=_params(block_fn, data_file=data_file))
+    g = b.add_block("Gain", 200, 100, params=_params("Gain", gain=1.0))
+    s = b.add_block("Scope", 350, 100, params=_params("Scope"))
+    b.connect(f, 0, g, 0)
+    b.connect(g, 0, s, 0)
+    path = str(folder / "file.diablos")
+    b.save(path)
+    return path
+
+
+@pytest.mark.parametrize("study", ["monte_carlo", "sweep"])
+def test_edited_data_file_is_rejected(qapp, tmp_path, monkeypatch, study):
+    data = tmp_path / "ref.csv"
+    _write_series(data, 3.0)
+    path = _file_diagram(tmp_path, str(data))
+    sims = [load(path)]
+
+    def call(**kw):
+        sim, target = sims[-1], (_block(sims[-1], "Gain"), "gain")
+        if study == "sweep":
+            axis = {"block": target[0], "param": target[1], "values": [1.0] * 4}
+            return sim.sweep([axis], t=0.2, dt=0.05, checkpoint_dir=tmp_path / "ck", **kw)
+        samplers = {target: (1.0, 1.0)}
+        return sim.monte_carlo(
+            4, t=0.2, dt=0.05, samplers=samplers, checkpoint_dir=tmp_path / "ck", **kw
+        )
+
+    real, calls = parallel.simulate_and_reduce, []
+
+    def stop_at_third(*a, **k):
+        calls.append(1)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(parallel, "simulate_and_reduce", stop_at_third)
+        with pytest.raises(KeyboardInterrupt):
+            call()
+    _write_series(data, 5.0)
+    for sim in (sims[0], load(path)):  # same session, new session
+        sims.append(sim)
+        with monkeypatch.context() as m:
+            _assert_rejected(m, tmp_path / "ck", r"differs in: data_files\)", call)
+    data.unlink()
+    with monkeypatch.context() as m:
+        _assert_rejected(m, tmp_path / "ck", r"differs in: data_files\)", call)
+    _write_series(data, 3.0)
+    sims.append(sims[0])
+    (sig,) = call()["signals"].values()
+    np.testing.assert_allclose(sig["metrics"]["final"], [3.0] * 4)
+
+
+@pytest.mark.parametrize("block_fn", ["FromFile", "SystemIdentification", "DataFit"])
+def test_every_data_block_ties_the_fingerprint_to_its_file(qapp, tmp_path, block_fn):
+    data = tmp_path / "ref.csv"
+    dsim = load(_file_diagram(tmp_path, str(data), block_fn)).dsim
+
+    def digest():
+        return experiment_fingerprint(dsim, 1.0, 0.1, [])
+
+    seen = [digest()]
+    for value in (1.0, 2.0):
+        _write_series(data, value)
+        assert digest() == digest()
+        seen.append(digest())
+    assert len({fp["data_files"] for fp in seen}) == 3
+    assert len({json.dumps({**fp, "data_files": None}) for fp in seen}) == 1
+
+
+def test_data_file_given_by_a_workspace_variable(qapp, tmp_path):
+    data = tmp_path / "ref.csv"
+    _write_series(data, 1.0)
+    sim = load(_file_diagram(tmp_path, "REF"))
+    sim.set_variable("REF", str(data))
+    before = experiment_fingerprint(sim.dsim, 1.0, 0.1, [])
+    _write_series(data, 2.0)
+    after = experiment_fingerprint(sim.dsim, 1.0, 0.1, [])
+    assert [k for k in before if before[k] != after[k]] == ["data_files"]
+
+
+def test_text_data_file_that_exists_only_compressed(qapp, tmp_path):
+    """np.loadtxt("ref.txt") reads ref.txt.gz when there is no ref.txt."""
+    sim = load(_file_diagram(tmp_path, str(tmp_path / "ref.txt")))
+    seen = []
+    for value in (1.0, 2.0):
+        with gzip.open(tmp_path / "ref.txt.gz", "wt") as fh:
+            fh.write(f"0 {value}\n1 {value}\n")
+        ens = sim.monte_carlo(1, t=0.2, dt=0.1)
+        (sig,) = ens["signals"].values()
+        np.testing.assert_allclose(sig["mean"], value)
+        seen.append(experiment_fingerprint(sim.dsim, 1.0, 0.1, [])["data_files"])
+    assert seen[0] != seen[1]
+
+
+def test_data_file_chosen_per_run_through_a_mask(qapp, tmp_path, monkeypatch):
+    """The sampled mask parameter names the file; only some runs read each one."""
+    from diablos.core.masks import set_mask
+    from tests.regression.test_mask_resolution import _subsystem
+
+    files = [tmp_path / "a.csv", tmp_path / "b.csv", tmp_path / "unused.csv"]
+    for i, f in enumerate(files):
+        _write_series(f, 10.0 + i)
+
+    def call(**kw):
+        sim = load(_file_diagram(tmp_path, str(files[0])))  # one file block outside
+        inner = load(_file_diagram(tmp_path, "path")).dsim
+        (scope,) = [b for b in inner.blocks_list if b.block_fn == "Scope"]
+        scope.params["labels"] = "inner"
+        sub = _subsystem(qapp, "Sub", inner.blocks_list, inner.line_list)
+        spec = {"name": "path", "type": "string", "default": str(files[2])}
+        set_mask(sub, {"name": "Sub", "parameters": [spec]})
+        sim.dsim.blocks_list.append(sub)
+        samplers = {("Sub", "path"): lambda rng: str(files[int(rng.integers(2))])}
+        ens = sim.monte_carlo(6, seed=3, t=0.2, dt=0.1, samplers=samplers, **kw)
+        return ens["signals"]["inner"]["metrics"]["final"]
+
+    want = call()
+    assert set(want) == {10.0, 11.0}  # the engine reads the sampled files
+
+    ck, real, calls = tmp_path / "ck", parallel.simulate_and_reduce, []
+
+    def stop_at_third(*a, **k):
+        calls.append(1)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(parallel, "simulate_and_reduce", stop_at_third)
+        with pytest.raises(KeyboardInterrupt):
+            call(checkpoint_dir=ck)
+    _write_series(files[1], 99.0)
+    with monkeypatch.context() as m:
+        _assert_rejected(m, ck, r"data_files\)", lambda: call(checkpoint_dir=ck))
+    _write_series(files[1], 11.0)
+    _write_series(files[2], 99.0)  # no run reads this one
+    np.testing.assert_array_equal(call(checkpoint_dir=ck), want)
+
+
+@pytest.mark.parametrize("workers,checkpointed", [(1, True), (2, False), (2, True)])
+def test_sampler_that_reuses_its_buffer(diagram, tmp_path, workers, checkpointed):
+    """Each run gets the value drawn for it, not the last one written."""
+
+    def reusing():
+        buf = np.zeros(1)
+
+        def sampler(rng):
+            buf[0] = _log_uniform(rng)
+            return buf
+
+        return sampler
+
+    kw = dict(checkpoint_dir=tmp_path / "ck") if checkpointed else {}
+    got = _ensemble(diagram, sampler=reusing(), workers=workers, **kw)
+    _assert_same_result(got, _ensemble(diagram, sampler=lambda rng: np.array([_log_uniform(rng)])))
 
 
 def test_appearance_and_earlier_runs_do_not_matter(diagram, tmp_path):

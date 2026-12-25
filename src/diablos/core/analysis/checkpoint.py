@@ -6,7 +6,7 @@ text, read with ``allow_pickle=False``, so loading it cannot execute code. Each
 save replaces the file atomically.
 
 The file also holds a fingerprint: one SHA-256 per part of the experiment that
-can change its numbers (diagram, seed, solver, horizon, library versions, ...).
+can change its numbers (diagram, data files, seed, solver, library versions, ...).
 A checkpoint is continued only if every part matches; otherwise
 :class:`CheckpointError` names the parts that differ. Nothing here falls back
 to a fresh start, because that would hide the loss of the earlier runs.
@@ -27,6 +27,13 @@ import numpy as np
 
 from diablos.core.analysis.resim import OUTCOME_METRICS, iter_blocks_qualified, root_blocks_of
 from diablos.core.atomic_io import atomic_write_bytes
+from diablos.core.masks import (
+    MaskError,
+    get_mask,
+    mask_values,
+    resolve_mask_scope,
+    resolve_params_in_scope,
+)
 from diablos.core.user_blocks import user_block_source
 
 logger = logging.getLogger(__name__)
@@ -128,6 +135,66 @@ def _user_block_digests(dsim):
     return out
 
 
+def _data_paths(dsim, blocks, run, prefix="", scope=None):
+    """Yield the resolved ``data_file`` of every block, as one run will see it.
+
+    ``run`` is that run's ``{(block, param): value}``. The value is resolved as
+    in ``DSim._resolve_block_params``: subsystem masks first, then the workspace.
+    """
+    for block in blocks:
+        name = f"{prefix}{block.name}"
+        params = getattr(block, "params", None) or {}
+        if "data_file" in params:
+            raw = {"data_file": run.get((name, "data_file"), params["data_file"])}
+            resolved = dsim.workspace.resolve_params(resolve_params_in_scope(raw, scope))
+            yield str(resolved["data_file"] or "")
+        children = getattr(block, "sub_blocks", None)
+        if children:
+            inner, mask = scope, get_mask(block)
+            if mask:
+                values = {k: run.get((name, k), v) for k, v in mask_values(block).items()}
+                inner = resolve_mask_scope(mask, values, scope, dsim.workspace.variables, name)
+            yield from _data_paths(dsim, children, run, f"{name}/", inner)
+
+
+def _file_digest(path):
+    """SHA-256 of the file a block gets for ``path``, or ``None`` without one."""
+    # np.loadtxt opens the compressed file when only that one exists.
+    for candidate in (path, path + ".bz2", path + ".gz", path + ".xz"):
+        if os.path.isfile(candidate):
+            digest = hashlib.sha256()
+            with open(candidate, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    digest.update(chunk)
+            return digest.hexdigest()
+    return None
+
+
+def _data_file_digests(dsim, assignments):
+    """``{path: hash}`` of the data files that the blocks read during the runs."""
+    blocks = root_blocks_of(dsim)
+    by_name = dict(iter_blocks_qualified(blocks))
+    if not any("data_file" in (getattr(b, "params", None) or {}) for b in by_name.values()):
+        return {}
+    # Every run assigns the same parameters. One run is enough unless they can
+    # change a path: a data_file itself or a parameter of a subsystem mask.
+    runs = assignments or [{}]
+    if not any(pn == "data_file" or get_mask(by_name[bn]) for bn, pn in runs[0]):
+        runs = runs[:1]
+    paths = set()
+    for run in runs:
+        try:
+            paths.update(_data_paths(dsim, blocks, run))
+        except MaskError:
+            pass  # this run fails before it reads a file
+    try:
+        return {path: _file_digest(path) for path in paths if path}
+    except OSError as e:
+        raise CheckpointError(
+            f"checkpoint_dir cannot be used: a data file is unreadable ({e})"
+        ) from e
+
+
 def _environment():
     """What the last bits of a result depend on besides the experiment itself."""
     import scipy
@@ -157,6 +224,7 @@ def experiment_fingerprint(dsim, sim_time, sim_dt, assignments, **experiment):
             "blocks": [_bare_block(b) for b in data["blocks_data"]],
             "lines": [_bare_line(ln) for ln in data["lines_data"]],
         },
+        "data_files": _data_file_digests(dsim, assignments),
         "user_blocks": _user_block_digests(dsim),
         "workspace": dict(dsim.workspace.variables),
         "solver": {

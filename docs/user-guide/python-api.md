@@ -212,12 +212,14 @@ ens = sim.monte_carlo(2000, seed=1, workers=4,
   kept in the checkpoint folder until the end and then returned as arrays, so
   they must fit in memory. With a checkpoint, an exception does not delete them.
 - When the study completes, the checkpoint is deleted. Repeating the call after
-  that starts a new study.
+  that starts a new study. With `trace_dir` it raises `FileExistsError` instead,
+  because the folder holds the finished traces.
 - The checkpoint is tied to the diagram (block parameters and wiring), workspace
-  variables, source files of user blocks, seed, number of runs, sampled or swept
-  values, `t`, `dt`, solver settings, `keep_traces`, use of `trace_dir`, the
-  DiaBloS, numpy, scipy and Python versions, and the platform. If any of them
-  differs, `diablos.api.CheckpointError` names it and no run starts. Moving or
+  variables, contents of the files named by `data_file` parameters (FromFile,
+  SystemIdentification, DataFit), source files of user blocks, seed, number of
+  runs, sampled or swept values, `t`, `dt`, solver settings, `keep_traces`, use
+  of `trace_dir`, the DiaBloS, numpy, scipy and Python versions, and the
+  platform. If any of them differs, `diablos.api.CheckpointError` names it and no run starts. Moving or
   recolouring blocks does not matter, and `workers` and `checkpoint_every` may
   change between calls.
 - A damaged checkpoint, or a missing or foreign trace file, also raises
@@ -228,8 +230,9 @@ ens = sim.monte_carlo(2000, seed=1, workers=4,
   rejected.
 - Blocks that read a network or hardware, and in a sweep blocks with `seed=0`,
   give other values on each run, so such a study is not reproducible with or
-  without a checkpoint. Changes to modules that a user block imports, or to the
-  DiaBloS source in a development checkout, are not detected.
+  without a checkpoint. Changes to modules that a user block imports, to files
+  that it reads through a parameter not called `data_file`, or to the DiaBloS
+  source in a development checkout, are not detected.
 - Use one folder per study and one process at a time; the folder is not locked.
   The Monte Carlo and sweep dialogs do not offer this option.
 

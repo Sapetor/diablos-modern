@@ -15,6 +15,7 @@ experiment is bit-reproducible from one master seed. Original block params are
 restored afterwards so the runner never mutates the user's diagram.
 """
 
+import copy
 import logging
 import zlib
 
@@ -128,12 +129,15 @@ class MonteCarloRunner:
                 call continue after an interruption (cancel, exception, killed
                 process) with a result bit-identical to an uninterrupted one.
                 It is written every ``checkpoint_every`` completed runs and
-                deleted when the ensemble completes. ``workers`` may change
-                between calls; if anything that affects the numbers did, or the
-                file is damaged, ``CheckpointError`` is raised before the first
-                run. Kept traces go to ``trace_dir``, or without one to this
-                folder until the ensemble completes; an exception then does not
-                delete them. All sampler draws are made before the first run.
+                deleted when the ensemble completes; the finished files in
+                ``trace_dir`` stay and make a repeated call raise
+                ``FileExistsError``. ``workers`` may change between calls; if
+                anything that affects the numbers did (the contents of a
+                block's ``data_file`` included), or the file is damaged,
+                ``CheckpointError`` is raised before the first run. Kept traces
+                go to ``trace_dir``, or without one to this folder until the
+                ensemble completes; an exception then does not delete them. All
+                sampler draws are made before the first run.
 
         Returns:
             An ensemble-result dict (see :meth:`_aggregate`).
@@ -161,8 +165,13 @@ class MonteCarloRunner:
             if samplers:
                 prng = np.random.default_rng(derive_seed(master_seed, i, "__params__"))
                 for (bn, pn), spec in samplers.items():
+                    # Copied because a callable may reuse one buffer, and the
+                    # value is still needed after the next draw (process pool,
+                    # checkpoint).
                     out[(bn, pn)] = (
-                        spec(prng) if callable(spec) else float(prng.uniform(spec[0], spec[1]))
+                        copy.deepcopy(spec(prng))
+                        if callable(spec)
+                        else float(prng.uniform(spec[0], spec[1]))
                     )
             return out
 
