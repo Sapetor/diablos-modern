@@ -90,6 +90,13 @@ class EventSpec:
             reconcile a discrete mode with the actual initial condition (a relay
             whose input already sits past a threshold starts latched, not at its
             nominal default).
+        on_jump: Optional ``(t, y, signals) -> None`` with the same job wherever
+            signals change discontinuously later in the run: after the updates
+            at a sample instant and after another block's event.  A jump over a
+            threshold has no root for the solver to locate, so without this
+            hook a frozen latch would miss it.  It may be called several times
+            at one instant, each time from the mode that held before the jump
+            (see :func:`settle_latches`).
         monotonic: True when ``g`` is monotonic in ``t`` and so cannot change
             sign twice inside one step -- a pure time event like a Step edge
             (``t - delay``).  ``solve_ivp`` only compares event signs at
@@ -106,6 +113,7 @@ class EventSpec:
     direction: float = 0.0
     on_event: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     on_start: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
+    on_jump: Optional[Callable[[float, np.ndarray, Dict[str, Any]], None]] = None
     monotonic: bool = False
 
     @property
@@ -161,6 +169,11 @@ class _SignalCache:
         self._y = y.copy()
         self._signals = signals
         return signals
+
+    def fresh_signals(self, t, y) -> Dict[str, Any]:
+        """:meth:`signals` without the memo (a mode has changed since)."""
+        self.invalidate()
+        return self.signals(t, y)
 
     def invalidate(self) -> None:
         self._t = None
@@ -249,7 +262,7 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
     return _event
 
 
-def _reset_mode_states(mode_states, frozen: bool) -> None:
+def reset_mode_states(mode_states, frozen: bool) -> None:
     """Restore every latch/mode holder to its initial value.
 
     Compiled closures are cached across runs (``_compile_system_cached``), so a
@@ -268,6 +281,72 @@ def _reset_mode_states(mode_states, frozen: bool) -> None:
         if reset is not None:
             # Sampled-data holders also carry run-local block params.
             reset(holder)
+
+
+def latch_modes(mode_states) -> List[Any]:
+    """Modes of the latch holders (the sampled holders are left out)."""
+    return [h.get("mode") for h in mode_states or () if h.get("kind") != "sampled"]
+
+
+def settle_latches(signals_at, hooks, mode_states, t: float, y, base=None) -> Dict[str, Any]:
+    """Bring every latch in line with its input at ``(t, y)``; return the signals.
+
+    For an instant at which signals jump.  Each latch restarts from ``base``,
+    the mode it had before the jump, and ``hooks`` (the ``on_start`` or
+    ``on_jump`` hooks) move it according to its present input.  Restarting
+    matters while the sampled blocks of one instant update one after the other:
+    a latch fed by two of them sees a mix of fresh and held values in between,
+    and must not remember a switch that only that mix caused.
+
+    Latches can feed each other, so the diagram is evaluated again until no
+    mode changes, at most once per latch and once more.  Relays that drive each
+    other without any delay may have no consistent modes; they keep the last
+    ones tried.
+
+    Args:
+        signals_at: ``(t, y) -> signals``, a fresh evaluation at every call.
+        hooks: Hooks to run after each evaluation.
+        mode_states: All mode holders; the sampled ones are not touched.
+        base: Modes to start from, as :func:`latch_modes` returns them.
+            Defaults to the present ones.
+    """
+    latches = [h for h in mode_states or () if h.get("kind") != "sampled"]
+    base = latch_modes(latches) if base is None else base
+    driven = [(h, mode) for h, mode in zip(latches, base) if h.get("event_driven", False)]
+    flags = [h.get("frozen", False) for h in latches]
+    signals: Dict[str, Any] = {}
+    try:
+        for holder, mode in zip(latches, base):
+            holder["mode"] = mode
+        for holder, _mode in driven:
+            holder["frozen"] = True
+        for _ in range(len(driven) + 1):
+            for holder, mode in zip(latches, base):
+                if not holder.get("event_driven", False):
+                    holder["mode"] = mode  # free-running: the evaluation itself moves it
+            before = [holder["mode"] for holder, _mode in driven]
+            signals = signals_at(t, y)
+            if not hooks:
+                break
+            for holder, mode in driven:
+                holder["mode"] = mode
+            for hook in hooks:
+                hook(t, y, signals)
+            if [holder["mode"] for holder, _mode in driven] == before:
+                break
+    finally:
+        for holder, frozen in zip(latches, flags):
+            holder["frozen"] = frozen
+    return signals
+
+
+def jump_hooks(specs, exclude=()) -> List[Callable]:
+    """The ``on_jump`` hooks of ``specs``, except those in ``exclude``."""
+    return [
+        spec.on_jump
+        for spec in specs or ()
+        if spec.on_jump is not None and not any(spec is other for other in exclude)
+    ]
 
 
 @dataclass
@@ -326,10 +405,11 @@ def solve_with_events(
     (grid points inside a restart nudge), ``_run_segment`` (one ``solve_ivp``
     call, output written in place), ``_resolve_event`` (earliest root and every
     event at that instant), ``_apply_discrete_updates`` (``on_event`` hooks),
-    ``_record_event`` (log, mode snapshot, count), ``_update_chatter_guard``
-    (streak / cap bookkeeping), ``_restart_point`` (nudged ``t`` and the state
-    one Euler step past the root) and, once the guard trips, ``_disable_events``
-    followed by ``_finish_fixed_step``.
+    ``_restart_point`` (nudged ``t`` and the state one Euler step past the
+    root), ``settle_latches`` (the latches that did not fire, in case the event
+    made their input jump), ``_record_event`` (log, mode snapshot, count),
+    ``_update_chatter_guard`` (streak / cap bookkeeping) and, once the guard
+    trips, ``_disable_events`` followed by ``_finish_fixed_step``.
 
     Args:
         model_func: Compiled RHS with an ``.evaluate(t, y)`` attribute (see
@@ -395,22 +475,21 @@ def solve_with_events(
     result.t = t_eval
     result.y = np.zeros((y0.size, n_points))
 
-    _reset_mode_states(mode_states, frozen=True)
+    reset_mode_states(mode_states, frozen=True)
     step_cap = _step_cap(max_step, specs)
     cache = _SignalCache(model_func.evaluate)
     bps = np.asarray(breakpoints if breakpoints is not None else [], dtype=float)
-    # Seed, take the t0 sample, then seed again from scratch: a sampled block
-    # behind a latch (ZOH after a Hysteresis) samples the seeded mode, and a
-    # latch behind a sampled block ends up seeded from its first sample rather
-    # than from the empty holder, 0 -- which, frozen, it would otherwise keep
-    # until a real crossing.  The interpreter gets both from its dataflow order.
-    _seed_modes(specs, cache, t0, y0)
+    # The t0 sample comes first, and its hook seeds the latches a sampled block
+    # reads (ZOH after a Hysteresis). The latches are then seeded from scratch:
+    # one behind a sampled block must start from the first sample rather than
+    # from the empty holder, 0 -- which, frozen, it would otherwise keep until
+    # a real crossing.  The interpreter gets both from its dataflow order.
     if on_breakpoint is not None:
         on_breakpoint(t0, y0.copy())
         result.n_sample_hits += 1
         cache.invalidate()
         _reset_latches(mode_states)
-        _seed_modes(specs, cache, t0, y0)
+    _seed_modes(specs, cache, t0, y0, mode_states)
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
 
@@ -424,7 +503,9 @@ def solve_with_events(
         # A restart nudge can carry t_start past a sample instant; take the
         # sample late rather than skip it.
         while bp_i < bps.size and bps[bp_i] <= loop.t_start:
-            _apply_breakpoint(result, on_breakpoint, mode_states, cache, bps[bp_i], loop.y_start)
+            _apply_breakpoint(
+                result, on_breakpoint, mode_states, cache, bps[bp_i], loop.y_start, specs
+            )
             bp_i += 1
         if loop.idx >= n_points:
             break
@@ -455,7 +536,7 @@ def solve_with_events(
             if at_breakpoint:
                 # Sample instant: same t, same y, discrete updates in between.
                 y_end = np.asarray(sol.y, dtype=float)[:, -1].copy()
-                _apply_breakpoint(result, on_breakpoint, mode_states, cache, seg_end, y_end)
+                _apply_breakpoint(result, on_breakpoint, mode_states, cache, seg_end, y_end, specs)
                 bp_i += 1
                 loop.t_start, loop.y_start = seg_end, y_end
                 if seg_end < tf:
@@ -472,9 +553,14 @@ def solve_with_events(
             break
 
         _apply_discrete_updates(fired, t_event, y_event, cache)
+        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge)
+        # Past the root, where a Step edge or a relay flip has taken effect.
+        # The latches that fired have just been switched by their own hook.
+        others = jump_hooks(specs, exclude=fired)
+        if others:
+            settle_latches(cache.fresh_signals, others, mode_states, loop.t_start, loop.y_start)
         _record_event(result, mode_states, t_event, fired)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
-        loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge)
         cache.invalidate()
 
         if result.guard_tripped and loop.events_active:
@@ -490,7 +576,7 @@ def solve_with_events(
                     fallback_integrator,
                     breakpoints=bps[bp_i:],
                     on_hit=lambda t, y: _apply_breakpoint(
-                        result, on_breakpoint, mode_states, cache, t, y
+                        result, on_breakpoint, mode_states, cache, t, y, specs
                     ),
                 )
                 break
@@ -520,7 +606,9 @@ def _reset_latches(mode_states) -> None:
             holder["mode"] = holder.get("init")
 
 
-def _seed_modes(specs: List[EventSpec], cache: _SignalCache, t0: float, y0: np.ndarray) -> None:
+def _seed_modes(
+    specs: List[EventSpec], cache: _SignalCache, t0: float, y0: np.ndarray, mode_states=()
+) -> None:
     """Run every ``on_start`` hook at ``(t0, y0)`` and drop the cached signals.
 
     Seeds discrete modes from the initial condition before the first segment,
@@ -528,13 +616,11 @@ def _seed_modes(specs: List[EventSpec], cache: _SignalCache, t0: float, y0: np.n
     mode instead of switching spuriously on the way back.  A diagram with no
     ``on_start`` hooks costs nothing here.
     """
-    if not any(spec.on_start is not None for spec in specs):
+    hooks = [spec.on_start for spec in specs if spec.on_start is not None]
+    if not hooks:
         return
     try:
-        initial_signals = cache.signals(t0, y0)
-        for spec in specs:
-            if spec.on_start is not None:
-                spec.on_start(t0, y0, initial_signals)
+        settle_latches(cache.fresh_signals, hooks, mode_states, t0, y0)
     except Exception:  # noqa: BLE001 - seeding is best-effort
         logger.debug("Event mode seeding failed at t0", exc_info=True)
     cache.invalidate()
@@ -825,6 +911,7 @@ def solve_fixed_step_with_breakpoints(
     breakpoints,
     on_breakpoint,
     mode_states=None,
+    specs=(),
 ) -> EventSolveResult:
     """Fixed-step (Euler / RK4) integration split at sample instants.
 
@@ -833,8 +920,9 @@ def solve_fixed_step_with_breakpoints(
     dt = 0.1) ends a shortened step exactly there, ``on_breakpoint(t, y)``
     applies the sampled blocks' updates, and the next step resumes from it.
     ``on_breakpoint`` also runs once at ``t0``.  There is no event location
-    (as on the plain fixed-step path): latches free-run.  The result has the
-    same shape and ``mode_history`` as :func:`solve_with_events`, so the
+    (as on the plain fixed-step path): latches free-run between the instants,
+    and ``specs`` serve only to settle them at each instant.  The result has
+    the same shape and ``mode_history`` as :func:`solve_with_events`, so the
     replay and the diagnostics need nothing else.
     """
     t0 = float(t_span[0])
@@ -843,10 +931,13 @@ def solve_fixed_step_with_breakpoints(
     result = EventSolveResult()
     result.t = t_eval
     result.y = np.zeros((y0.size, int(t_eval.size)))
-    _reset_mode_states(mode_states, frozen=False)
+    reset_mode_states(mode_states, frozen=False)
+    result.events_off_at = t0  # the replay lets the latches run free as well
     cache = _SignalCache(model_func.evaluate)
     on_breakpoint(t0, y0.copy())
     result.n_sample_hits += 1
+    _reset_latches(mode_states)
+    _seed_modes(specs, cache, t0, y0, mode_states)
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     idx = 0
     if t_eval.size and t_eval[0] <= t0:
@@ -862,7 +953,9 @@ def solve_fixed_step_with_breakpoints(
         y0,
         integrator,
         breakpoints=bps[bps > t0],
-        on_hit=lambda t, y: _apply_breakpoint(result, on_breakpoint, mode_states, cache, t, y),
+        on_hit=lambda t, y: _apply_breakpoint(
+            result, on_breakpoint, mode_states, cache, t, y, specs
+        ),
         scheme=scheme,
     )
     result.message = f"Fixed-step {scheme} between sample instants"
@@ -870,16 +963,25 @@ def solve_fixed_step_with_breakpoints(
     return result
 
 
-def _apply_breakpoint(result, on_breakpoint, mode_states, cache, t, y) -> None:
-    """Run the sample-instant updates at ``t`` and record the new outputs."""
+def _apply_breakpoint(result, on_breakpoint, mode_states, cache, t, y, specs=()) -> None:
+    """Run the sample-instant updates at ``t`` and record the new outputs.
+
+    The new outputs can carry a latch's input over its threshold in one jump,
+    which no event will report, so the latches are settled here.
+    """
+    t, y = float(t), np.asarray(y, dtype=float)
     cache.invalidate()
+    before = latch_modes(mode_states)
     fired = False
     if on_breakpoint is not None:
-        fired = on_breakpoint(float(t), np.asarray(y, dtype=float).copy())
+        fired = on_breakpoint(t, y.copy())
+    hooks = jump_hooks(specs)
+    if hooks:
+        settle_latches(cache.fresh_signals, hooks, mode_states, t, y, before)
     cache.invalidate()
     if fired is not False:
         result.n_sample_hits += 1
-    result.mode_history.append((float(t), _snapshot_modes(mode_states)))
+    result.mode_history.append((t, _snapshot_modes(mode_states)))
 
 
 def _snapshot_modes(mode_states) -> List[Any]:
@@ -898,11 +1000,13 @@ class ModeHistoryReplayer:
     temperature it drove limit-cycled.  Instead the replay calls :meth:`at`
     before each sample and the holders take the mode that held at that time
     (post-event at an event's own instant), frozen so the kernel just reads
-    them.  After a chattering-guard trip the latches were free-running in the
-    solve, so from ``events_off_at`` on they are unfrozen here too and the
-    kernel advances them from the reconstructed signals, as it did then.
-    Holders whose block opted out of zero-crossing were never frozen; they are
-    reset to their initial mode and left free-running.
+    them.  After a chattering-guard trip, and in a whole fixed-step run, the
+    latches were free-running in the solve, so from ``events_off_at`` on they
+    are unfrozen here too: they take each recorded mode once, at its instant,
+    and the kernel advances them from the reconstructed signals in between.
+    Holders whose block opted out of zero-crossing were never frozen, and a
+    plain fixed-step run records no modes at all; those holders are reset to
+    their initial mode and left free-running.
     """
 
     def __init__(self, mode_states, result) -> None:
@@ -911,7 +1015,7 @@ class ModeHistoryReplayer:
         self._off_at = getattr(result, "events_off_at", None)
         self._idx = -1
         for holder in self._holders:
-            if not holder.get("event_driven", False):
+            if not (holder.get("event_driven", False) and self._history):
                 holder["mode"] = holder.get("init")
                 holder["frozen"] = False
         self.active = bool(self._holders) and bool(self._history)
@@ -919,7 +1023,7 @@ class ModeHistoryReplayer:
     def at(self, t: float) -> None:
         if not self.active:
             return
-        history = self._history
+        history, previous = self._history, self._idx
         while self._idx + 1 < len(history) and history[self._idx + 1][0] <= t:
             self._idx += 1
         if self._idx < 0:
@@ -933,6 +1037,8 @@ class ModeHistoryReplayer:
                 holder["mode"] = mode
             elif free:
                 holder["frozen"] = False
+                if self._idx != previous:
+                    holder["mode"] = mode
             else:
                 holder["mode"] = mode
                 holder["frozen"] = True

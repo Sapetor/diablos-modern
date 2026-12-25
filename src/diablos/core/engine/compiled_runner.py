@@ -52,6 +52,10 @@ from diablos.core.engine.replay_handlers import (
 from diablos.core.engine.zero_crossing import (
     DEFAULT_MAX_EVENTS,
     ModeHistoryReplayer,
+    jump_hooks,
+    latch_modes,
+    reset_mode_states,
+    settle_latches,
     solve_fixed_step_with_breakpoints,
     solve_with_events,
 )
@@ -545,7 +549,8 @@ def seed_initial_states(model_func, executors, t0, y0, sampled=()):
     ``seed_state(y0, signals)`` on its executor; the allocator could only
     write a placeholder. One evaluation at ``(t0, y0)`` supplies the signals.
     Sampled blocks take their t0 sample first, so a seeded block behind a ZOH
-    sees the first sample rather than the empty holder; their holders are then
+    sees the first sample rather than the empty holder, and relays are settled
+    on their t0 inputs. The sampled holders are then
     reset (``holder["reset"]``) and given back their mode, so the solve's own
     t0 sample starts from the same clean state as without seeding.
 
@@ -558,10 +563,21 @@ def seed_initial_states(model_func, executors, t0, y0, sampled=()):
     if not seeders or not len(y0):
         return y0
     modes = [(h, h.get("mode")) for h in sampled]
+    specs = getattr(model_func, "event_specs", None) or []
+    mode_states = getattr(model_func, "mode_states", None) or []
+    latches = latch_modes(mode_states)
+    y = np.asarray(y0, dtype=float)
     try:
         if modes:
-            make_sample_hook(model_func, sampled, (t0, t0 + 1.0))(t0, np.asarray(y0, float))
-        _dy, signals = model_func.evaluate(t0, np.asarray(y0, dtype=float))
+            make_sample_hook(model_func, sampled, (t0, t0 + 1.0))(t0, y)
+        signals = settle_latches(
+            lambda t, y: model_func.evaluate(t, y)[1],
+            [spec.on_start for spec in specs if spec.on_start is not None],
+            mode_states,
+            t0,
+            y,
+            latches,
+        )
     finally:
         for holder, mode in modes:
             holder["reset"](holder)
@@ -584,21 +600,34 @@ def make_sample_hook(model_func, sampled, t_span):
     ``sampled`` order (feeders first, see
     ``system_compiler._sample_update_order``) and the diagram is re-evaluated
     before each one, so a block downstream of a ZOH latches the ZOH's fresh
-    sample, not the one it held over the previous period.
+    sample, not the one it held over the previous period. Every evaluation
+    settles the relays first (``zero_crossing.settle_latches``): the updates
+    made so far can carry a relay over its threshold, and a sampled block
+    behind it reads the new mode. The caller settles them once more after the
+    last update.
     """
+    specs = getattr(model_func, "event_specs", None) or []
+    mode_states = getattr(model_func, "mode_states", None) or []
+    seeds = [spec.on_start for spec in specs if spec.on_start is not None]
+    jumps = jump_hooks(specs)
     tol = 1e-9 * (abs(float(t_span[1]) - float(t_span[0])) or 1.0)
 
     def due(holder, t):
         ts = float(holder["ts"])
         return abs(t - round(t / ts) * ts) <= tol
 
+    def signals_at(t, y):
+        return model_func.evaluate(t, y)[1]
+
     def on_breakpoint(t, y):
+        before = latch_modes(mode_states)
+        hooks = seeds if t == float(t_span[0]) else jumps
         hits = [holder for holder in sampled if due(holder, t)]
         for holder in hits:
             if holder["strictly_proper"]:
                 publish_output(holder, t)
         for holder in hits:
-            _dy, signals = model_func.evaluate(t, y)
+            signals = settle_latches(signals_at, hooks, mode_states, t, y, before)
             sample_update(holder, t, signals)
         return bool(hits)
 
@@ -618,7 +647,8 @@ class _StatelessRHS:
     """One dummy state for a diagram whose only dynamics are sampled blocks.
 
     The segmented driver needs a state vector to step; the dummy never moves
-    and is dropped from the result.
+    and is dropped from the result. The diagram is still evaluated while a
+    relay runs free (a fixed-step run), because only an evaluation moves it.
     """
 
     def __init__(self, model_func):
@@ -626,8 +656,11 @@ class _StatelessRHS:
         self.event_specs = getattr(model_func, "event_specs", None)
         self.mode_states = getattr(model_func, "mode_states", None)
         self.sampled = getattr(model_func, "sampled", None)
+        self._latches = [h for h in self.mode_states or () if h.get("kind") != "sampled"]
 
     def __call__(self, t, y):
+        if any(not latch.get("frozen", False) for latch in self._latches):
+            self._f.evaluate(t, np.zeros(0))
         return np.zeros(1)
 
     def evaluate(self, t, y, input_overrides=None):
@@ -769,6 +802,8 @@ def run_compiled_simulation(
         sampled = list(getattr(model_func, "sampled", None) or [])
         prepare_sampled_run(sampled)
         size_sampled_outputs(model_func, sampled, float(t_span[0]), y0)
+        # A cached compile still holds the last run's relay modes.
+        reset_mode_states(getattr(model_func, "mode_states", None), frozen=False)
         y0 = seed_initial_states(
             model_func,
             getattr(engine.compiler, "block_executors", {}),
@@ -830,6 +865,7 @@ def run_compiled_simulation(
                     breakpoints,
                     monitor.wrap_hook(make_sample_hook(rhs, sampled, t_span)),
                     mode_states=getattr(model_func, "mode_states", None),
+                    specs=getattr(model_func, "event_specs", None) or (),
                 )
                 if not len(y0):
                     sol.y = sol.y[:0]

@@ -358,6 +358,68 @@ class TestHysteresis:
 # --------------------------------------------------------------------------- #
 # (d) A step edge lands exactly on its own time
 # --------------------------------------------------------------------------- #
+class TestRelayInputJumps:
+    """Another block's event can carry a relay over its threshold in one jump.
+    The relay itself then has no crossing to locate and has to be settled."""
+
+    RELAY = {"upper": 0.5, "lower": -0.5, "high": 1.0, "low": -1.0}
+
+    def test_relay_behind_a_step(self, qapp, tmp_path):
+        """y falls at 1/s until the step at 0.33, then rises at 1/s."""
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        step = _add(b, "Step", "step", {"value": 1.0, "delay": 0.33, "type": "up"})
+        relay = _add(b, "Hysteresis", "relay", self.RELAY)
+        x = _add(b, "Integrator", "x", {"init_conds": 0.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(step, relay), (relay, x), (x, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, _ = _run(b, tmp_path, 1.0, 0.05)
+        assert dsim.engine.last_solver_diagnostics["backend"] == "scipy+events"
+        t = np.asarray(dsim.engine.timeline)
+        np.testing.assert_allclose(_scope_trace(dsim), np.abs(t - 0.33) - 0.33, atol=1e-8)
+
+    def test_relay_behind_a_relay(self, qapp, tmp_path):
+        """The second relay follows the first, at t0 and at both switches."""
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        sine = _add(
+            b, "Sine", "sine", {"amplitude": 2.0, "omega": 2.0 * np.pi, "init_angle": np.pi / 2}
+        )
+        first = _add(b, "Hysteresis", "first", self.RELAY)
+        second = _add(b, "Hysteresis", "second", dict(self.RELAY, high=3.0, low=-3.0))
+        x = _add(b, "Integrator", "x", {"init_conds": 0.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(sine, first), (first, second), (second, x), (x, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, _ = _run(b, tmp_path, 1.0, 0.05)
+        t = np.asarray(dsim.engine.timeline)
+        # 2 cos(2 pi t) falls through -0.5 at t1 and rises through 0.5 at t2.
+        t1 = np.arccos(-0.25) / (2.0 * np.pi)
+        t2 = 1.0 - np.arccos(0.25) / (2.0 * np.pi)
+        expected = 3.0 * np.interp(
+            t, [0.0, t1, t2, 1.0], [0.0, t1, 2 * t1 - t2, 2 * t1 - 2 * t2 + 1]
+        )
+        np.testing.assert_allclose(_scope_trace(dsim), expected, atol=1e-7)
+
+    def test_second_run_starts_from_the_same_mode(self, qapp, tmp_path):
+        """The RateLimiter starts at its input, the relay output at t0. A second
+        run reuses the compiled diagram, which held the relay's last mode."""
+        b = DiagramBuilder(sim_time=0.5, sim_dt=0.05)
+        sine = _add(
+            b, "Sine", "sine", {"amplitude": 2.0, "omega": 2.0 * np.pi, "init_angle": np.pi / 2}
+        )
+        relay = _add(b, "Hysteresis", "relay", self.RELAY)
+        limiter = _add(b, "RateLimiter", "limiter", {"rising_slew": 1.0, "falling_slew": -1.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(sine, relay), (relay, limiter), (limiter, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, _ = _run(b, tmp_path, 0.5, 0.05)
+        first = np.array(_scope_trace(dsim))
+        assert first[0] == 1.0 and first[-1] < 1.0
+        ok, err = dsim.run_tuning_simulation(0.5, 0.05)
+        assert ok, err
+        np.testing.assert_array_equal(_scope_trace(dsim), first)
+
+
 class TestStepEdge:
     def test_step_at_one_second(self, qapp, tmp_path):
         builder = DiagramBuilder(sim_time=3.0, sim_dt=0.1)
