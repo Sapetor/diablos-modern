@@ -3225,6 +3225,15 @@ y(t) = y(0) + integral(u(t) dt)</p>
 - Method: Integration method (e.g., RK45, Forward Euler), used by the
   interpreted solver only; the compiled solver integrates the whole
   diagram with the method from Simulation settings.</p>
+<p>Reset (parameter <code>reset</code>, default <code>none</code>):
+- <code>rising</code>, <code>falling</code> or <code>either</code> adds a scalar reset port. On that edge the
+  state jumps to the initial condition, or to the x0 port when <code>reset_to</code> is
+  <code>input</code>.
+- The compiled solver locates the edge and resets there. The interpreter sees
+  the edge at the next time step, so its reset time has an error of up to one
+  step.
+- x0 is read just before the reset: a Gain of -0.8 on the block's own output
+  reverses a velocity at an impact.</p>
 <p>Usage:
 Fundamental block for building dynamic system models.</p>
 <h4 id="parameters_5">Parameters<a class="headerlink" href="#parameters_5" title="Permanent link">&para;</a></h4>
@@ -3262,9 +3271,21 @@ Fundamental block for building dynamic system models.</p>
 <td><code>-1.0</code></td>
 <td>Sample time (-1=continuous, 0=inherited, &gt;0=discrete)</td>
 </tr>
+<tr>
+<td><code>reset</code></td>
+<td>string</td>
+<td><code>none</code></td>
+<td>Reset the state on an edge of the reset input. rising: from zero or negative to positive. falling: from positive to zero or negative. Any setting but none adds the reset port.</td>
+</tr>
+<tr>
+<td><code>reset_to</code></td>
+<td>string</td>
+<td><code>init_conds</code></td>
+<td>Value the state takes at a reset: the initial condition, or the x0 input port.</td>
+</tr>
 </tbody>
 </table>
-<p><strong>Ports</strong>: 1 In, 1 Out</p>
+<p><strong>Ports</strong>: 1 In, 1 Out (2 or 3 In with a reset)</p>
 <hr />
 <h3 id="pid">PID<a class="headerlink" href="#pid" title="Permanent link">&para;</a></h3>
 <p>PID Controller.</p>

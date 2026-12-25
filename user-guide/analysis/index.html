@@ -2554,6 +2554,14 @@ re-simulation and redraws the scope plots.</p>
 <td>Per-run reduction and streaming accumulators (Welford mean/std, min/max, metrics)</td>
 </tr>
 <tr>
+<td><code>trace_store.py</code>, <code>experiment_storage.py</code></td>
+<td>Kept traces in a file instead of memory (<code>trace_dir</code>, <a href="../python-api/#traces-on-disk">Python API</a> only), exact percentiles computed in chunks</td>
+</tr>
+<tr>
+<td><code>checkpoint.py</code></td>
+<td>Progress file of an interrupted experiment and the fingerprint it is tied to (<code>checkpoint_dir</code>, <a href="../python-api/#resuming-an-interrupted-study">Python API</a> only)</td>
+</tr>
+<tr>
 <td><code>parallel.py</code></td>
 <td>In-process loop or spawn process pool (<code>workers</code>), results released in run order</td>
 </tr>

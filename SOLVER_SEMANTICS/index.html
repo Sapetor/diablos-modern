@@ -2585,7 +2585,7 @@ performance); <a href="../ARCHITECTURE/"><code>ARCHITECTURE.md</code></a> has th
 <p>Every run goes through exactly one of two engines. The choice is automatic:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>DSim.execution_batch()                                      src/diablos/core/lib.py
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  ├─ use_fast_solver (View menu, default True)  and
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  │  engine.check_compilability(blocks_list) == True
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  │  engine.check_compilability(active_blocks_list) == True    (the flattened blocks)
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>  │     → compiled path      src/diablos/core/engine/compiled_runner.py
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>  └─ otherwise
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        → interpreter path   src/diablos/core/lib.py::_interpreter_step
@@ -2784,11 +2784,18 @@ onto the output grid (<code>compiled_runner.sample_schedule</code>) -- so they a
 <em>breakpoints</em> of the segmented solve, not located events:
 <code>zero_crossing.solve_with_events</code> ends a segment exactly at each instant, runs
 the updates, and restarts at the same <code>t</code> with the same <code>y</code>. At an instant the
-due blocks update in dataflow order (<code>system_compiler._sample_update_order</code>:
-a block after every sampled block that feeds it through direct-feedthrough
+due strictly proper blocks (D = 0, <code>Integrator</code>, and <code>NetworkChannel</code> with a
+positive minimum delay) first latch their outputs, which depend on their states
+alone, so a digital loop closed through a discrete plant reads <code>y[k]</code> and not the <code>y[k-1]</code> held before the instant. Then the due
+blocks update in dataflow order (<code>system_compiler._sample_update_order</code>: a
+block after every sampled block that feeds it through direct-feedthrough
 blocks), with the diagram re-evaluated before each one, so a DiscreteTF behind
-a ZOH latches the fresh sample (the interpreter's rule in section 4.2). The
-update calls the block's own <code>execute()</code> on a run-local copy of its params, so
+a ZOH latches the fresh sample (the interpreter's rule in section 4.2). Each of
+these evaluations, and one after the last update, also settles the relays
+(<code>zero_crossing.settle_latches</code>): a sampled signal can jump over a threshold,
+and a jump has no crossing to locate. A relay is settled from the mode it had
+before the instant, so a mix of fresh and held samples between two updates
+cannot switch it. The update calls the block's own <code>execute()</code> on a run-local copy of its params, so
 the samples equal the interpreter's; the holder's params carry the same
 <code>dtime = Ts</code> the interpreter stamps (step 5 above), and an
 <code>output_is_post_update</code> block (<code>Integrator</code>) holds its <code>output_only</code> value
@@ -2797,8 +2804,16 @@ taken before the advance, as <code>stamp_held_outputs</code> does.</p>
 holders run on the output grid plus every sample instant
 (<code>zero_crossing.solve_fixed_step_with_breakpoints</code>): an instant between grid
 points ends a shortened step exactly there, and the next step resumes from it.</p>
+<p>Inheritance crosses Subsystem boundaries in both directions, at any nesting
+depth, because <code>propagate_sample_times</code> runs on the flattened diagram. The
+resolved rates are written to the flattened copies; the blocks inside the
+user's Subsystem keep <code>effective_sample_time = -1</code>
+(<code>tests/regression/test_subsystem_inherited_rates.py</code>).</p>
 <p>What still sends the diagram to the interpreter: a sampled block whose rate
-stays unresolved; and <code>FirstOrderHold</code> and <code>RateTransition</code>, which run every
+stays unresolved; two or more sampled blocks that feed each other through
+direct-feedthrough blocks only (<code>system_compiler.sampled_cycle</code>), because no
+block of such a loop can update first and the compiled result would depend on
+the order in which the blocks are listed; and <code>FirstOrderHold</code> and <code>RateTransition</code>, which run every
 solver step with <code>sampling_time = -1</code> and sample on their own parameter
 (<code>input_sample_time</code>, <code>output_sample_time</code>): FOH outputs a ramp extrapolated
 between samples rather than a held value, and RateTransition's <code>Average</code> mode
@@ -2885,13 +2900,19 @@ produced this design):</p>
    this instant's input, so it cannot be pre-populated; it must run where its
    input is available. <code>PID</code> is always in this group.</li>
 <li><strong><code>D = 0</code> state blocks</strong> — strictly proper transfer functions, <code>StateSpace</code>
-   with <code>D = 0</code>, <code>Integrator</code>, <code>RateLimiter</code>, PDE blocks. Their outputs are
+   with <code>D = 0</code>, <code>Integrator</code>, <code>RateLimiter</code>, PDE blocks, and user blocks that
+   declare <code>continuous_states()</code> and <code>direct_feedthrough = False</code>. Their outputs are
    <em>pre-populated</em> as <code>C x</code> (exact, since <code>D u = 0</code>) before the sequence runs,
    which is what closes feedback loops; they execute last so their derivative
-   <code>dx = A x + B u</code> sees the already-computed algebraic inputs.</li>
+   <code>dx = A x + B u</code> sees the already-computed algebraic inputs. A user block's
+   output is computed by its own kernel, called once up front for the output and
+   again in this group for the derivatives; if the two calls give different
+   outputs, the declaration is wrong and the run stops with an error.</li>
 </ol>
 <p>The classification is <code>_is_d0_state_block</code>, which reads the <code>D</code> matrix the
-compiler actually built rather than re-deriving it from parameters.</p>
+compiler actually built rather than re-deriving it from parameters, and a user
+block's <code>direct_feedthrough</code> declaration. A user block with states that leaves
+it at <code>True</code> runs in the middle group.</p>
 <p>The <strong>replay</strong> that reconstructs Scope traces after the solve uses a different
 order again: a topological sort over <em>feedthrough edges only</em>, because a state
 block's replayed output is its known state and does not depend on this step's
@@ -2982,7 +3003,9 @@ on <code>self</code> (see the Block Contract in <code>CLAUDE.md</code>). The lif
 <p><code>compiled_runner.run_compiled_simulation()</code> does four things:</p>
 <ol>
 <li><strong>Resolve and check.</strong> Parameters are resolved for the flattened block list,
-   then <code>SystemCompiler.check_compilability()</code> runs again on it.</li>
+   then <code>SystemCompiler.check_compilability()</code> runs again on it. The first
+   check, in <code>DSim</code>, reads the same flattened list, because inherited sample
+   times are resolved only there (section 3).</li>
 <li><strong>Compile.</strong> <code>SimulationEngine._compile_system_cached()</code> builds (or reuses)
    <code>model_func</code>, <code>y0</code>, <code>state_map</code>, <code>block_matrices</code>. The cache is a single slot
    keyed on a fingerprint of the topology, the parameters and <code>dt</code>, because the
@@ -3066,6 +3089,10 @@ supported blocks by family.</p>
 <td>its latch is path-dependent, so it can only be part of an RHS if the mode is frozen inside each segment and flipped at a located instant.</td>
 </tr>
 <tr>
+<td><code>Integrator</code> with <code>reset</code> set, <strong>with detection off</strong>, or under <code>Euler</code> / <code>RK4</code></td>
+<td>the reset is applied at a located edge, and these settings do not locate it.</td>
+</tr>
+<tr>
 <td><code>FirstOrderHold</code>, <code>RateTransition</code>, and any rated block outside <code>ZeroOrderHold</code> / <code>DiscreteTranFn</code> / <code>DiscreteStateSpace</code> / <code>TranFn</code> / <code>StateSpace</code> / <code>PID</code> / <code>Integrator</code> / <code>Derivative</code> and the four clocked stochastic blocks</td>
 <td>no held output to compile; section 3.</td>
 </tr>
@@ -3079,7 +3106,11 @@ supported blocks by family.</p>
 </tr>
 <tr>
 <td>anything with no <code>@kernel</code> builder</td>
-<td>including user blocks.</td>
+<td>including user blocks. A user block with a kernel compiles; its ODE states come from <code>BaseBlock.continuous_states()</code> (<a href="../BLOCK_API/"><code>BLOCK_API.md</code></a>, section 7).</td>
+</tr>
+<tr>
+<td>a user block that declares continuous states and has a discrete sample time</td>
+<td>its states are not an ODE; only the interpreter steps <code>execute()</code> at the block's rate.</td>
 </tr>
 </tbody>
 </table>
@@ -3109,21 +3140,27 @@ interpolates linearly between fixed steps, which is first order: on
 <p><code>check_compilability</code> records the first blocking block on
 <code>SystemCompiler.last_incompatibility</code>, formatted
 <code>"&lt;block name&gt; (&lt;block_fn&gt;): &lt;reason&gt;"</code> and reachable as
-<code>SimulationEngine.get_compile_fallback_reason()</code>. Three places surface it:</p>
+<code>SimulationEngine.get_compile_fallback_reason()</code>. A block inside a Subsystem is
+named by its path, e.g. <code>Subsystem4/discretetranfn2</code>. Three places surface it:</p>
 <ul>
 <li><strong>Property panel</strong> — with nothing selected, the inspector's <em>Solver</em> section
   shows an <code>interpreter_because</code> row carrying that string
   (<code>src/diablos/gui/widgets/property_editor.py::_last_run_rows</code>). The row is absent
-  when the diagram compiles.</li>
+  when the diagram compiles and the compiled run succeeds.</li>
 <li><strong>Status bar</strong> — <code>"Simulation finished [Standard (Interpreter)]"</code> tells you
-  <em>that</em> it fell back; for a compiled run the one-line diagnostics summary is
-  appended instead (<code>DSim.last_solver_diagnostics_summary</code>).</li>
+  <em>that</em> it fell back. The one-line diagnostics summary is appended after a
+  compiled run, and after an interpreter run that replaced a failed one, where
+  it gives the failure (<code>DSim.last_solver_diagnostics_summary</code>).</li>
 <li><strong>Log</strong> — a <code>DEBUG</code> line per rejected block, and <code>INFO</code>
   <code>"System not fully compilable. Using Interpreter Mode."</code>.</li>
 </ul>
 <p>Failures <em>inside</em> the compiled run (as opposed to a refusal to compile) are
 recorded in the diagnostics <code>failure_stage</code> field: <code>"initialize"</code>,
-<code>"compilability"</code>, <code>"solve"</code> or <code>"exception"</code>.</p>
+<code>"compilability"</code>, <code>"solve"</code> or <code>"exception"</code>. The engine is then initialized
+again, because the replay may already have overwritten the Scope histories, and
+the interpreter runs the diagram from t = 0 (<code>DSim._restart_on_interpreter</code>).
+The run succeeds or fails by the interpreter's result. The compiled error is
+logged as a warning and returned by <code>get_compile_fallback_reason()</code>.</p>
 <h3 id="64-run-diagnostics">6.4 Run diagnostics<a class="headerlink" href="#64-run-diagnostics" title="Permanent link">&para;</a></h3>
 <p>Every compiled run stores a dict on <code>engine.last_solver_diagnostics</code>
 (<code>src/diablos/core/engine/solver_diagnostics.py::build_diagnostics</code>) with, among others:
@@ -3145,8 +3182,8 @@ the semantics in brief:</p>
   next to its kernel through the <code>@events(...)</code> registry, as <code>EventSpec</code>s with a
   <code>func(t, y, signals) -&gt; float</code>, a <code>direction</code> (+1 rising, −1 falling, 0
   either), an optional <code>on_event</code> discrete update (a relay latch flip), an
-  optional <code>on_start</code> seeding, and a <code>monotonic</code> flag. The table of contributing
-  blocks is in <code>FAST_SOLVER.md</code>.</li>
+  optional <code>on_start</code> seeding, an optional <code>on_jump</code> update, and a <code>monotonic</code>
+  flag. The table of contributing blocks is in <code>FAST_SOLVER.md</code>.</li>
 <li><strong>How.</strong> Every event is registered <em>terminal</em>; integration proceeds in
   segments, each ending at the earliest located root. Every event at that
   instant gets its update applied, then integration restarts a nudge
@@ -3159,6 +3196,11 @@ the semantics in brief:</p>
   start, where scipy counts it as an active event and re-locates the same root.
   The returned <code>(t, y)</code> is exactly the array a single <code>solve_ivp</code> call would
   have produced.</li>
+<li><strong>Jumps.</strong> A <code>Step</code> edge, a relay flip or a sample instant can carry another
+  relay's input over its threshold without a crossing. After each located event
+  and each sample instant the relays that did not fire are compared with their
+  present inputs (<code>settle_latches</code>, through the <code>on_jump</code> hooks), repeatedly
+  when relays feed each other.</li>
 <li><strong>Step cap.</strong> <code>solve_ivp</code> only compares event signs at accepted step ends, so
   a state-dependent guard can cross and return inside one large step. Whenever
   any registered event is non-monotonic the step is capped at the output <code>dt</code>.
@@ -3171,6 +3213,14 @@ the semantics in brief:</p>
   chattering system never terminates. Latching blocks are unfrozen at the same
   moment. The event summary in the diagnostics carries <code>guard_tripped</code> and
   <code>guard_reason</code>.</li>
+<li><strong>State resets.</strong> An <code>Integrator</code> with <code>reset</code> set jumps its state at a located
+  edge of its reset input (<a href="../FAST_SOLVER/#state-resets"><code>FAST_SOLVER.md</code></a>). A
+  reset that cannot be applied, or resets that accumulate at a finite time, stop
+  the run with an error. The run does not continue without events, and the
+  interpreter does not take over, because either would produce a trace without
+  the resets or with resets at the wrong times. On the interpreter the edge is
+  the change of the trigger since the previous step, and the step that sees it
+  sets the state for the next step without integrating.</li>
 <li><strong>Latched outputs in the replay.</strong> The solve records every latch's mode at
   <code>t0</code> and after each located event (<code>EventSolveResult.mode_history</code>); the
   post-solve replay drives the holders from that record
@@ -3178,7 +3228,8 @@ the semantics in brief:</p>
   kernel, so a Scope wired to a relay switches exactly where the solve did.
   Re-deriving the mode from grid samples cannot work: in a thermostat loop
   the error touches a threshold only at the located instant, between samples.
-  After a guard trip the latches free-run in the replay too.</li>
+  After a guard trip, and under a fixed-step solver, the latches free-run in
+  the replay too, restarting from the recorded mode at each sample instant.</li>
 <li><strong>Per-block opt-out.</strong> Any contributing block has a <code>zero_crossing</code> parameter
   (<code>"auto"</code> / <code>"off"</code>); <code>"off"</code> drops that block's events while the rest of the
   diagram keeps theirs (<code>SystemCompiler._collect_event_specs</code>).</li>
@@ -3186,8 +3237,9 @@ the semantics in brief:</p>
   turns detection off for one run; without the flag the file's own setting is
   used (<code>src/diablos/core/cli.py</code>).</li>
 </ul>
-<p>Turning detection off also removes <code>Hysteresis</code> from the compilable set, so a
-diagram containing one falls back to the interpreter.</p>
+<p>Turning detection off also removes <code>Hysteresis</code>, and an <code>Integrator</code> with a
+reset, from the compilable set, so a diagram containing one falls back to the
+interpreter.</p>
 <hr />
 <h2 id="8-choosing-a-solver">8. Choosing a solver<a class="headerlink" href="#8-choosing-a-solver" title="Permanent link">&para;</a></h2>
 <p>The setting is <em>Simulation settings → Solver Method</em>
@@ -3407,8 +3459,9 @@ them onto the facade, and <code>run_tuning_simulation</code> / <code>execution_i
 into the engine via <code>update_sim_params()</code>.</p>
 <p>Solver-relevant settings that live <strong>per block</strong>, in <code>params</code>, and are saved with
 the block: <code>sampling_time</code> / <code>sample_time</code> (section 3), the <code>Integrator</code>'s
-<code>method</code> (section 5.1), <code>zero_crossing</code> (<code>"auto"</code> / <code>"off"</code>, section 7), and
-<code>init_conds</code>.</p>
+<code>method</code> (section 5.1) and <code>reset</code> / <code>reset_to</code> (section 7), <code>zero_crossing</code>
+(<code>"auto"</code> / <code>"off"</code>, section 7), and <code>init_conds</code>. An <code>Integrator</code> from a file
+without <code>reset</code> has no reset and one input port.</p>
 <p><strong>Headless runs honour all of it.</strong> <code>src/diablos/core/cli.py::run_diagram</code> pushes the file's
 <code>solver_method</code>, <code>rtol</code>, <code>atol</code> and <code>zero_crossing</code> onto the DSim before running;
 <code>--method</code>, <code>--rtol</code>, <code>--atol</code> and <code>--no-zero-crossing</code> override individually,
@@ -3429,6 +3482,13 @@ the built-in defaults.)</p>
   vector cannot be integrated with Euler in one block and RK4 in another; the
   run uses the method from Simulation settings and logs a warning naming every
   block whose setting it discarded.</li>
+<li><strong>State resets are late on the interpreter.</strong> Each reset has an error of up to
+  one step, and these add up: in <code>examples/bouncing_ball.diablos</code> the fourth
+  impact is 0.19 s late at <code>dt = 0.01</code> and 0.025 s late at <code>dt = 0.00125</code>. When
+  the time between edges is shorter than a step the interpreter misses them.</li>
+<li><strong>No linear model or exported script for a state reset.</strong> Linearization, trim,
+  transfer-function extraction and the Python export raise an error that names
+  the <code>Integrator</code>.</li>
 <li><strong><code>ceil</code> / <code>floor</code> in <code>MathFunction</code> contribute no events</strong> — an unbounded
   event train at every integer.</li>
 <li><strong>Compiled and interpreted transients differ</strong> for state-heavy diagrams (the

@@ -1233,6 +1233,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#bouncing_balldiablos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bouncing_ball.diablos
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#nonlinear_blocksdiablos" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2984,6 +2995,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#bouncing_balldiablos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bouncing_ball.diablos
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#nonlinear_blocksdiablos" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3752,6 +3774,14 @@ switching instants are located by the compiled solver's zero-crossing detection
 rather than being smeared across an integration step. Widen the band and the
 cycle slows down; set <code>zero_crossing</code> to <code>off</code> in the simulation settings and
 the corners of the sawtooth soften.</p>
+<h3 id="bouncing_balldiablos"><code>bouncing_ball.diablos</code><a class="headerlink" href="#bouncing_balldiablos" title="Permanent link">&para;</a></h3>
+<p>A ball dropped from 1 m that keeps 80% of its speed at each impact. Two
+<code>Integrator</code>s have <strong>reset</strong> set to <code>falling</code> and take the height as trigger. At
+an impact the velocity jumps to -0.8 times its value and the height to zero. The
+fast solver locates each impact: the first is at 0.4515 s and the second at
+1.1740 s, as <code>sqrt(2h/g)</code> and <code>(1 + 2e) sqrt(2h/g)</code> predict. The impacts
+accumulate at 4.06 s. Extend the run past that time to see the error that names
+the block and the time.</p>
 <h3 id="nonlinear_blocksdiablos"><code>nonlinear_blocks.diablos</code><a class="headerlink" href="#nonlinear_blocksdiablos" title="Permanent link">&para;</a></h3>
 <p><img alt="nonlinear_blocks" src="../../images/examples/nonlinear_blocks.png" /></p>
 <p>One sine wave fanned into <code>Saturation</code>, <code>Deadband</code>, <code>Hysteresis</code> and

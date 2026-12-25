@@ -3092,12 +3092,15 @@ SciPy:</p>
 <a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>                (@kernel-decorated builders, one block family per module).
 <a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>                Blocks run in three groups:
 <a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>                sources → algebraic middle → strictly-proper (D=0) state blocks
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>  ↓
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>Solve         - the assembled derivative function is handed to
-<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>                scipy.integrate.solve_ivp (RK45 by default)
+<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>                ODE states come from STATE_ALLOCATORS for built-in blocks and
+<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>                from BaseBlock.continuous_states() for user blocks
+<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>                (src/diablos/core/engine/user_states.py)
 <a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>  ↓
-<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>Replay        - run_compiled_simulation recomputes block outputs at each saved
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a>                time step to populate Scope traces
+<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>Solve         - the assembled derivative function is handed to
+<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a>                scipy.integrate.solve_ivp (RK45 by default)
+<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a>  ↓
+<a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a>Replay        - run_compiled_simulation recomputes block outputs at each saved
+<a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a>                time step to populate Scope traces
 </code></pre></div>
 <p>If compilation fails for any reason, the engine falls back to the interpreter path
 above. See <a href="../FAST_SOLVER/">FAST_SOLVER.md</a> for the full rationale and the

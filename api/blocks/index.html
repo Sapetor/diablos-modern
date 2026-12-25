@@ -2730,7 +2730,52 @@ the required abstract properties and methods.</p>
 <span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-308">308</a></span>
 <span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-309">309</a></span>
 <span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-310">310</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311">311</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-59" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-59"></a><span class="k">class</span><span class="w"> </span><span class="nc">BaseBlock</span><span class="p">(</span><span class="n">ABC</span><span class="p">):</span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311">311</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-312">312</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-313">313</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-314">314</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-315">315</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-316">316</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-317">317</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-318">318</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-319">319</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-320">320</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-321">321</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-322">322</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-323">323</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-324">324</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-325">325</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-326">326</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-327">327</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-328">328</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-329">329</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-330">330</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-331">331</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-332">332</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-333">333</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-334">334</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-335">335</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-336">336</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-337">337</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-338">338</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-339">339</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-340">340</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-341">341</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-342">342</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-343">343</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-344">344</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-345">345</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-346">346</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-347">347</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-348">348</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-349">349</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-350">350</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-351">351</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-352">352</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-353">353</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-354">354</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-355">355</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock--source--__codelineno-0-356">356</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-59" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-59"></a><span class="k">class</span><span class="w"> </span><span class="nc">BaseBlock</span><span class="p">(</span><span class="n">ABC</span><span class="p">):</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-60" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-60"></a><span class="w">    </span><span class="sd">"""</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-61" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-61"></a><span class="sd">    Abstract base class for all simulation blocks.</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-62" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-62"></a>
@@ -2896,93 +2941,138 @@ the required abstract properties and methods.</p>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-222" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-222"></a><span class="sd">        """</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-223" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-223"></a>        <span class="k">return</span> <span class="kc">False</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-224" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-224"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-225" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-225"></a>    <span class="nd">@property</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-226" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-226"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">io_editable</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-227" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-227"></a><span class="w">        </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-228" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-228"></a><span class="sd">        Whether the block supports user-editable port counts.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-229" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-229"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-230" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-230"></a><span class="sd">        Override in subclasses that allow variable port numbers.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-231" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-231"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-232" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-232"></a><span class="sd">        Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-233" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-233"></a><span class="sd">            'input' - user can change input port count</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-234" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-234"></a><span class="sd">            'output' - user can change output port count</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-235" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-235"></a><span class="sd">            'both' - user can change both</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-236" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-236"></a><span class="sd">            None - port count is fixed (default)</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-237" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-237"></a><span class="sd">        """</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-238" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-238"></a>        <span class="k">return</span> <span class="kc">None</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-225" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-225"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">continuous_states</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-226" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-226"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-227" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-227"></a><span class="sd">        Initial value of the block's continuous (ODE) states, or None.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-228" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-228"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-229" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-229"></a><span class="sd">        Read for user blocks only, by the compiled solver: it integrates the</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-230" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-230"></a><span class="sd">        states with the rest of the diagram, and the block's ``@kernel``</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-231" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-231"></a><span class="sd">        writes their derivatives. The length of the returned vector is the</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-232" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-232"></a><span class="sd">        number of states. A block that declares states but registers no kernel</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-233" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-233"></a><span class="sd">        runs on the interpreter, where ``execute()`` does its own integration.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-234" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-234"></a><span class="sd">        See section 7 of ``docs/BLOCK_API.md``.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-235" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-235"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-236" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-236"></a><span class="sd">        Must be a pure function of the parameters whose names do not start</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-237" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-237"></a><span class="sd">        with an underscore: a change to any other key does not trigger a</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-238" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-238"></a><span class="sd">        recompile.</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-239" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-239"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-240" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-240"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">draw_icon</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">block_rect</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-241" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-241"></a><span class="w">        </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-242" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-242"></a><span class="sd">        Return the block's icon as an ``IconPath`` in normalized coordinates.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-243" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-243"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-244" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-244"></a><span class="sd">        The path should use coordinates from 0.0 to 1.0 where (0,0) is top-left</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-245" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-245"></a><span class="sd">        and (1,1) is bottom-right. The path will be automatically scaled and</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-246" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-246"></a><span class="sd">        positioned within the block's drawing area.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-247" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-247"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-248" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-248"></a><span class="sd">        ``diablos.core.icon_path.IconPath`` records ``QPainterPath``-style calls</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-249" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-249"></a><span class="sd">        (``moveTo``, ``lineTo``, ``cubicTo``, ``addEllipse``, ...; numbers only),</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-250" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-250"></a><span class="sd">        so a block needs no GUI toolkit; the renderer replays it onto a</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-251" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-251"></a><span class="sd">        ``QPainterPath``. A ``QPainterPath`` is still accepted from older blocks.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-252" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-252"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-253" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-253"></a><span class="sd">        Override this method in subclasses to provide custom block icons.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-254" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-254"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-255" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-255"></a><span class="sd">        Args:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-256" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-256"></a><span class="sd">            block_rect: the block's rectangle (for context, not for positioning);</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-257" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-257"></a><span class="sd">                may be None.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-240" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-240"></a><span class="sd">        Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-241" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-241"></a><span class="sd">            params: the block's resolved parameter values (a copy).</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-242" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-242"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-243" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-243"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-244" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-244"></a><span class="sd">            A non-empty 1-D array-like of finite numbers, or None (default)</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-245" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-245"></a><span class="sd">            for a block without continuous states.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-246" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-246"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-247" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-247"></a><span class="sd">        Example::</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-248" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-248"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-249" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-249"></a><span class="sd">            def continuous_states(self, params):</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-250" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-250"></a><span class="sd">                return [params["position0"], params["velocity0"]]</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-251" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-251"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-252" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-252"></a>        <span class="k">return</span> <span class="kc">None</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-253" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-253"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-254" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-254"></a>    <span class="nd">@property</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-255" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-255"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">direct_feedthrough</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-256" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-256"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-257" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-257"></a><span class="sd">        Whether an output depends on the current input.</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-258" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-258"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-259" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-259"></a><span class="sd">        Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-260" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-260"></a><span class="sd">            IconPath in 0-1 normalized coordinates, or None for no drawn icon.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-261" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-261"></a><span class="sd">        """</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-262" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-262"></a>        <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: use fallback switch-based drawing</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-263" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-263"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-264" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-264"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">symbolic_execute</span><span class="p">(</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-265" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-265"></a>        <span class="bp">self</span><span class="p">,</span> <span class="n">inputs</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-266" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-266"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-267" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-267"></a><span class="w">        </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-268" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-268"></a><span class="sd">        Symbolic execution for equation extraction and linearization.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-259" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-259"></a><span class="sd">        Read only for user blocks that declare ``continuous_states()``. Return</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-260" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-260"></a><span class="sd">        False when every output is a function of the states (and time) alone,</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-261" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-261"></a><span class="sd">        ``y = g(x)``. The compiled solver then knows the output before the</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-262" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-262"></a><span class="sd">        input, so a feedback loop through the block needs no algebraic-loop</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-263" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-263"></a><span class="sd">        solve. The default, True, is correct for every block.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-264" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-264"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-265" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-265"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-266" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-266"></a><span class="sd">            True if an output may depend on the current input.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-267" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-267"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-268" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-268"></a>        <span class="k">return</span> <span class="kc">True</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-269" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-269"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-270" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-270"></a><span class="sd">        This method returns symbolic expressions (using SymPy) instead of</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-271" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-271"></a><span class="sd">        numeric values. Used by the SymbolicEngine for:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-272" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-272"></a><span class="sd">        - Automatic equation extraction</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-273" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-273"></a><span class="sd">        - Transfer function computation</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-274" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-274"></a><span class="sd">        - Linearization at operating points</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-275" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-275"></a><span class="sd">        - LaTeX/MathML export</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-270" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-270"></a>    <span class="nd">@property</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-271" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-271"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">io_editable</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-272" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-272"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-273" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-273"></a><span class="sd">        Whether the block supports user-editable port counts.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-274" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-274"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-275" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-275"></a><span class="sd">        Override in subclasses that allow variable port numbers.</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-276" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-276"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-277" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-277"></a><span class="sd">        Override this method in subclasses to provide symbolic behavior.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-278" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-278"></a><span class="sd">        If not overridden, returns None indicating no symbolic support.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-279" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-279"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-280" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-280"></a><span class="sd">        Args:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-281" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-281"></a><span class="sd">            inputs: Dict of symbolic input expressions (port_idx -&gt; sympy expr).</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-282" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-282"></a><span class="sd">            params: Dict of block parameters (may contain symbolic params).</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-283" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-283"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-284" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-284"></a><span class="sd">        Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-285" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-285"></a><span class="sd">            Dict of symbolic output expressions {port_idx: sympy_expr}, or</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-286" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-286"></a><span class="sd">            None if block doesn't support symbolic execution.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-287" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-287"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-288" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-288"></a><span class="sd">        Example for Gain block::</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-289" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-289"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-290" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-290"></a><span class="sd">            def symbolic_execute(self, inputs, params):</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-291" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-291"></a><span class="sd">                from sympy import Symbol</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-292" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-292"></a><span class="sd">                K = params.get('gain', Symbol('K'))</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-293" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-293"></a><span class="sd">                u = inputs.get(0, Symbol('u'))</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-294" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-294"></a><span class="sd">                return {0: K * u}</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-295" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-295"></a><span class="sd">        """</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-296" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-296"></a>        <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: no symbolic support</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-277" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-277"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-278" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-278"></a><span class="sd">            'input' - user can change input port count</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-279" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-279"></a><span class="sd">            'output' - user can change output port count</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-280" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-280"></a><span class="sd">            'both' - user can change both</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-281" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-281"></a><span class="sd">            None - port count is fixed (default)</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-282" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-282"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-283" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-283"></a>        <span class="k">return</span> <span class="kc">None</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-284" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-284"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-285" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-285"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">draw_icon</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">block_rect</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-286" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-286"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-287" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-287"></a><span class="sd">        Return the block's icon as an ``IconPath`` in normalized coordinates.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-288" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-288"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-289" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-289"></a><span class="sd">        The path should use coordinates from 0.0 to 1.0 where (0,0) is top-left</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-290" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-290"></a><span class="sd">        and (1,1) is bottom-right. The path will be automatically scaled and</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-291" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-291"></a><span class="sd">        positioned within the block's drawing area.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-292" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-292"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-293" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-293"></a><span class="sd">        ``diablos.core.icon_path.IconPath`` records ``QPainterPath``-style calls</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-294" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-294"></a><span class="sd">        (``moveTo``, ``lineTo``, ``cubicTo``, ``addEllipse``, ...; numbers only),</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-295" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-295"></a><span class="sd">        so a block needs no GUI toolkit; the renderer replays it onto a</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-296" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-296"></a><span class="sd">        ``QPainterPath``. A ``QPainterPath`` is still accepted from older blocks.</span>
 <a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-297" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-297"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-298" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-298"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">get_symbolic_params</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-299" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-299"></a><span class="w">        </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-300" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-300"></a><span class="sd">        Convert numeric parameters to symbolic for equation extraction.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-301" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-301"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-302" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-302"></a><span class="sd">        Override to specify which parameters should be symbolic</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-303" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-303"></a><span class="sd">        and how they should be named.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-304" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-304"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-305" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-305"></a><span class="sd">        Args:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-306" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-306"></a><span class="sd">            params: Dict of block parameters.</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-307" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-307"></a>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-308" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-308"></a><span class="sd">        Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-309" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-309"></a><span class="sd">            Dict of symbolic parameters (name -&gt; sympy Symbol).</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-310" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-310"></a><span class="sd">        """</span>
-<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311"></a>        <span class="k">return</span> <span class="p">{}</span>  <span class="c1"># Default: no symbolic parameters</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-298" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-298"></a><span class="sd">        Override this method in subclasses to provide custom block icons.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-299" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-299"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-300" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-300"></a><span class="sd">        Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-301" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-301"></a><span class="sd">            block_rect: the block's rectangle (for context, not for positioning);</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-302" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-302"></a><span class="sd">                may be None.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-303" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-303"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-304" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-304"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-305" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-305"></a><span class="sd">            IconPath in 0-1 normalized coordinates, or None for no drawn icon.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-306" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-306"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-307" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-307"></a>        <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: use fallback switch-based drawing</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-308" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-308"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-309" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-309"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">symbolic_execute</span><span class="p">(</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-310" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-310"></a>        <span class="bp">self</span><span class="p">,</span> <span class="n">inputs</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-311"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-312" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-312"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-313" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-313"></a><span class="sd">        Symbolic execution for equation extraction and linearization.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-314" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-314"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-315" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-315"></a><span class="sd">        This method returns symbolic expressions (using SymPy) instead of</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-316" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-316"></a><span class="sd">        numeric values. Used by the SymbolicEngine for:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-317" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-317"></a><span class="sd">        - Automatic equation extraction</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-318" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-318"></a><span class="sd">        - Transfer function computation</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-319" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-319"></a><span class="sd">        - Linearization at operating points</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-320" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-320"></a><span class="sd">        - LaTeX/MathML export</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-321" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-321"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-322" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-322"></a><span class="sd">        Override this method in subclasses to provide symbolic behavior.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-323" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-323"></a><span class="sd">        If not overridden, returns None indicating no symbolic support.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-324" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-324"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-325" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-325"></a><span class="sd">        Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-326" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-326"></a><span class="sd">            inputs: Dict of symbolic input expressions (port_idx -&gt; sympy expr).</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-327" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-327"></a><span class="sd">            params: Dict of block parameters (may contain symbolic params).</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-328" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-328"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-329" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-329"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-330" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-330"></a><span class="sd">            Dict of symbolic output expressions {port_idx: sympy_expr}, or</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-331" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-331"></a><span class="sd">            None if block doesn't support symbolic execution.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-332" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-332"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-333" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-333"></a><span class="sd">        Example for Gain block::</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-334" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-334"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-335" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-335"></a><span class="sd">            def symbolic_execute(self, inputs, params):</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-336" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-336"></a><span class="sd">                from sympy import Symbol</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-337" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-337"></a><span class="sd">                K = params.get('gain', Symbol('K'))</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-338" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-338"></a><span class="sd">                u = inputs.get(0, Symbol('u'))</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-339" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-339"></a><span class="sd">                return {0: K * u}</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-340" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-340"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-341" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-341"></a>        <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: no symbolic support</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-342" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-342"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-343" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-343"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">get_symbolic_params</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-344" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-344"></a><span class="w">        </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-345" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-345"></a><span class="sd">        Convert numeric parameters to symbolic for equation extraction.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-346" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-346"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-347" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-347"></a><span class="sd">        Override to specify which parameters should be symbolic</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-348" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-348"></a><span class="sd">        and how they should be named.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-349" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-349"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-350" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-350"></a><span class="sd">        Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-351" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-351"></a><span class="sd">            params: Dict of block parameters.</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-352" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-352"></a>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-353" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-353"></a><span class="sd">        Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-354" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-354"></a><span class="sd">            Dict of symbolic parameters (name -&gt; sympy Symbol).</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-355" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-355"></a><span class="sd">        """</span>
+<a id="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-356" name="diablos.blocks.base_block.BaseBlock--source--__codelineno-0-356"></a>        <span class="k">return</span> <span class="p">{}</span>  <span class="c1"># Default: no symbolic parameters</span>
 </code></pre></div></td></tr></table></div>
               </details>
 
@@ -3343,51 +3433,51 @@ may be None.</p>
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/diablos/blocks/base_block.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-240">240</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-241">241</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-242">242</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-243">243</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-244">244</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-245">245</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-246">246</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-247">247</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-248">248</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-249">249</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-250">250</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-251">251</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-252">252</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-253">253</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-254">254</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-255">255</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-256">256</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-257">257</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-258">258</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-259">259</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-260">260</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-261">261</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-262">262</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-240" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-240"></a><span class="k">def</span><span class="w"> </span><span class="nf">draw_icon</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">block_rect</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-241" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-241"></a><span class="w">    </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-242" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-242"></a><span class="sd">    Return the block's icon as an ``IconPath`` in normalized coordinates.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-243" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-243"></a>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-244" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-244"></a><span class="sd">    The path should use coordinates from 0.0 to 1.0 where (0,0) is top-left</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-245" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-245"></a><span class="sd">    and (1,1) is bottom-right. The path will be automatically scaled and</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-246" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-246"></a><span class="sd">    positioned within the block's drawing area.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-247" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-247"></a>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-248" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-248"></a><span class="sd">    ``diablos.core.icon_path.IconPath`` records ``QPainterPath``-style calls</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-249" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-249"></a><span class="sd">    (``moveTo``, ``lineTo``, ``cubicTo``, ``addEllipse``, ...; numbers only),</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-250" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-250"></a><span class="sd">    so a block needs no GUI toolkit; the renderer replays it onto a</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-251" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-251"></a><span class="sd">    ``QPainterPath``. A ``QPainterPath`` is still accepted from older blocks.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-252" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-252"></a>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-253" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-253"></a><span class="sd">    Override this method in subclasses to provide custom block icons.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-254" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-254"></a>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-255" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-255"></a><span class="sd">    Args:</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-256" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-256"></a><span class="sd">        block_rect: the block's rectangle (for context, not for positioning);</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-257" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-257"></a><span class="sd">            may be None.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-258" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-258"></a>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-259" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-259"></a><span class="sd">    Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-260" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-260"></a><span class="sd">        IconPath in 0-1 normalized coordinates, or None for no drawn icon.</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-261" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-261"></a><span class="sd">    """</span>
-<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-262" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-262"></a>    <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: use fallback switch-based drawing</span>
+              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-285">285</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-286">286</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-287">287</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-288">288</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-289">289</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-290">290</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-291">291</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-292">292</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-293">293</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-294">294</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-295">295</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-296">296</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-297">297</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-298">298</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-299">299</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-300">300</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-301">301</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-302">302</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-303">303</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-304">304</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-305">305</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-306">306</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-307">307</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-285" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-285"></a><span class="k">def</span><span class="w"> </span><span class="nf">draw_icon</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">block_rect</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-286" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-286"></a><span class="w">    </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-287" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-287"></a><span class="sd">    Return the block's icon as an ``IconPath`` in normalized coordinates.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-288" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-288"></a>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-289" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-289"></a><span class="sd">    The path should use coordinates from 0.0 to 1.0 where (0,0) is top-left</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-290" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-290"></a><span class="sd">    and (1,1) is bottom-right. The path will be automatically scaled and</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-291" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-291"></a><span class="sd">    positioned within the block's drawing area.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-292" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-292"></a>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-293" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-293"></a><span class="sd">    ``diablos.core.icon_path.IconPath`` records ``QPainterPath``-style calls</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-294" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-294"></a><span class="sd">    (``moveTo``, ``lineTo``, ``cubicTo``, ``addEllipse``, ...; numbers only),</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-295" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-295"></a><span class="sd">    so a block needs no GUI toolkit; the renderer replays it onto a</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-296" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-296"></a><span class="sd">    ``QPainterPath``. A ``QPainterPath`` is still accepted from older blocks.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-297" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-297"></a>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-298" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-298"></a><span class="sd">    Override this method in subclasses to provide custom block icons.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-299" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-299"></a>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-300" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-300"></a><span class="sd">    Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-301" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-301"></a><span class="sd">        block_rect: the block's rectangle (for context, not for positioning);</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-302" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-302"></a><span class="sd">            may be None.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-303" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-303"></a>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-304" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-304"></a><span class="sd">    Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-305" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-305"></a><span class="sd">        IconPath in 0-1 normalized coordinates, or None for no drawn icon.</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-306" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-306"></a><span class="sd">    """</span>
+<a id="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-307" name="diablos.blocks.base_block.BaseBlock.draw_icon--source--__codelineno-0-307"></a>    <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: use fallback switch-based drawing</span>
 </code></pre></div></td></tr></table></div>
             </details>
     </div>
@@ -3505,71 +3595,71 @@ If not overridden, returns None indicating no symbolic support.</p>
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/diablos/blocks/base_block.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-264">264</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-265">265</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-266">266</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-267">267</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-268">268</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-269">269</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-270">270</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-271">271</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-272">272</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-273">273</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-274">274</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-275">275</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-276">276</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-277">277</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-278">278</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-279">279</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-280">280</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-281">281</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-282">282</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-283">283</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-284">284</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-285">285</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-286">286</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-287">287</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-288">288</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-289">289</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-290">290</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-291">291</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-292">292</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-293">293</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-294">294</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-295">295</a></span>
-<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-296">296</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-264" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-264"></a><span class="k">def</span><span class="w"> </span><span class="nf">symbolic_execute</span><span class="p">(</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-265" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-265"></a>    <span class="bp">self</span><span class="p">,</span> <span class="n">inputs</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-266" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-266"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-267" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-267"></a><span class="w">    </span><span class="sd">"""</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-268" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-268"></a><span class="sd">    Symbolic execution for equation extraction and linearization.</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-269" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-269"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-270" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-270"></a><span class="sd">    This method returns symbolic expressions (using SymPy) instead of</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-271" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-271"></a><span class="sd">    numeric values. Used by the SymbolicEngine for:</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-272" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-272"></a><span class="sd">    - Automatic equation extraction</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-273" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-273"></a><span class="sd">    - Transfer function computation</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-274" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-274"></a><span class="sd">    - Linearization at operating points</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-275" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-275"></a><span class="sd">    - LaTeX/MathML export</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-276" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-276"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-277" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-277"></a><span class="sd">    Override this method in subclasses to provide symbolic behavior.</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-278" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-278"></a><span class="sd">    If not overridden, returns None indicating no symbolic support.</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-279" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-279"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-280" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-280"></a><span class="sd">    Args:</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-281" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-281"></a><span class="sd">        inputs: Dict of symbolic input expressions (port_idx -&gt; sympy expr).</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-282" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-282"></a><span class="sd">        params: Dict of block parameters (may contain symbolic params).</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-283" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-283"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-284" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-284"></a><span class="sd">    Returns:</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-285" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-285"></a><span class="sd">        Dict of symbolic output expressions {port_idx: sympy_expr}, or</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-286" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-286"></a><span class="sd">        None if block doesn't support symbolic execution.</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-287" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-287"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-288" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-288"></a><span class="sd">    Example for Gain block::</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-289" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-289"></a>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-290" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-290"></a><span class="sd">        def symbolic_execute(self, inputs, params):</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-291" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-291"></a><span class="sd">            from sympy import Symbol</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-292" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-292"></a><span class="sd">            K = params.get('gain', Symbol('K'))</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-293" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-293"></a><span class="sd">            u = inputs.get(0, Symbol('u'))</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-294" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-294"></a><span class="sd">            return {0: K * u}</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-295" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-295"></a><span class="sd">    """</span>
-<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-296" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-296"></a>    <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: no symbolic support</span>
+              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-309">309</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-310">310</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-311">311</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-312">312</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-313">313</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-314">314</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-315">315</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-316">316</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-317">317</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-318">318</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-319">319</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-320">320</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-321">321</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-322">322</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-323">323</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-324">324</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-325">325</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-326">326</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-327">327</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-328">328</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-329">329</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-330">330</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-331">331</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-332">332</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-333">333</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-334">334</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-335">335</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-336">336</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-337">337</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-338">338</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-339">339</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-340">340</a></span>
+<span class="normal"><a href="#diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-341">341</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-309" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-309"></a><span class="k">def</span><span class="w"> </span><span class="nf">symbolic_execute</span><span class="p">(</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-310" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-310"></a>    <span class="bp">self</span><span class="p">,</span> <span class="n">inputs</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">params</span><span class="p">:</span> <span class="n">BlockParams</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-311" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-311"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-312" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-312"></a><span class="w">    </span><span class="sd">"""</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-313" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-313"></a><span class="sd">    Symbolic execution for equation extraction and linearization.</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-314" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-314"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-315" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-315"></a><span class="sd">    This method returns symbolic expressions (using SymPy) instead of</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-316" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-316"></a><span class="sd">    numeric values. Used by the SymbolicEngine for:</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-317" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-317"></a><span class="sd">    - Automatic equation extraction</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-318" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-318"></a><span class="sd">    - Transfer function computation</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-319" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-319"></a><span class="sd">    - Linearization at operating points</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-320" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-320"></a><span class="sd">    - LaTeX/MathML export</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-321" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-321"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-322" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-322"></a><span class="sd">    Override this method in subclasses to provide symbolic behavior.</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-323" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-323"></a><span class="sd">    If not overridden, returns None indicating no symbolic support.</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-324" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-324"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-325" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-325"></a><span class="sd">    Args:</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-326" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-326"></a><span class="sd">        inputs: Dict of symbolic input expressions (port_idx -&gt; sympy expr).</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-327" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-327"></a><span class="sd">        params: Dict of block parameters (may contain symbolic params).</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-328" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-328"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-329" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-329"></a><span class="sd">    Returns:</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-330" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-330"></a><span class="sd">        Dict of symbolic output expressions {port_idx: sympy_expr}, or</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-331" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-331"></a><span class="sd">        None if block doesn't support symbolic execution.</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-332" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-332"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-333" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-333"></a><span class="sd">    Example for Gain block::</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-334" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-334"></a>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-335" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-335"></a><span class="sd">        def symbolic_execute(self, inputs, params):</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-336" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-336"></a><span class="sd">            from sympy import Symbol</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-337" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-337"></a><span class="sd">            K = params.get('gain', Symbol('K'))</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-338" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-338"></a><span class="sd">            u = inputs.get(0, Symbol('u'))</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-339" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-339"></a><span class="sd">            return {0: K * u}</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-340" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-340"></a><span class="sd">    """</span>
+<a id="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-341" name="diablos.blocks.base_block.BaseBlock.symbolic_execute--source--__codelineno-0-341"></a>    <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># Default: no symbolic support</span>
 </code></pre></div></td></tr></table></div>
             </details>
     </div>

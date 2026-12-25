@@ -1830,6 +1830,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#continuous-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Continuous states
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2259,6 +2270,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#continuous-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Continuous states
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2407,6 +2429,8 @@ warning it satisfies this document.</p>
   stateless block and a stateful block, fully commented.</li>
 <li><a href="../examples/custom_kernel_template.py"><code>examples/custom_kernel_template.py</code></a> —
   the same plus a compiled-path kernel.</li>
+<li><a href="../examples/custom_state_kernel_template.py"><code>examples/custom_state_kernel_template.py</code></a> —
+  a block with continuous states that the compiled solver integrates.</li>
 </ul>
 <hr />
 <h2 id="1-the-minimal-block">1. The minimal block<a class="headerlink" href="#1-the-minimal-block" title="Permanent link">&para;</a></h2>
@@ -2494,7 +2518,7 @@ form is what gives you a tooltip and an appropriate editor.</p>
 </tr>
 <tr>
 <td><code>choices</code> / <code>options</code></td>
-<td>List of allowed values → renders a combo box.</td>
+<td>List of allowed values → renders a combo box. A value from the list is never replaced by a workspace variable or mask parameter of the same name.</td>
 </tr>
 <tr>
 <td><code>range</code></td>
@@ -2515,6 +2539,10 @@ form is what gives you a tooltip and an appropriate editor.</p>
 <tr>
 <td><code>no_slider</code></td>
 <td>Suppress the slider for a float parameter.</td>
+</tr>
+<tr>
+<td><code>show_if_missing</code></td>
+<td><code>True</code> for a parameter added to an existing block: the property panel offers its default for a block from a file saved without it. The file's parameters change only when the user edits it.</td>
 </tr>
 </tbody>
 </table>
@@ -2693,6 +2721,16 @@ there and set the flag to <code>False</code>:</p>
 <td><code>True</code> for a block that is a pure recursion in the sample index; the engine warns when no rate resolves.</td>
 </tr>
 <tr>
+<td><code>continuous_states(params)</code></td>
+<td><code>None</code></td>
+<td>Initial value of the block's ODE states, as a 1-D array; its length is the number of states. Read for user blocks by the compiled solver (section 7).</td>
+</tr>
+<tr>
+<td><code>direct_feedthrough</code></td>
+<td><code>True</code></td>
+<td><code>False</code> when every output depends on the declared states only, so the compiled solver knows it before the input (section 7).</td>
+</tr>
+<tr>
 <td><code>hidden</code> (plain class attribute)</td>
 <td>absent</td>
 <td><code>True</code> keeps the block out of the palette.</td>
@@ -2754,15 +2792,20 @@ which is slower but produces the same answer.</p>
 that list on purpose (Impulse, Noise), because the adaptive solver cannot run
 them correctly.</p>
 <p>A <strong>user block</strong> joins the compiled path as soon as its module registers a
-kernel under its canonical name — no allowlist edit needed. Three rules:</p>
+kernel under its canonical name — no allowlist edit needed. Four rules:</p>
 <ul>
-<li><strong>The kernel must be algebraic.</strong> The compiler allocates no ODE states for a
-  user block, so the closure computes its output from <code>signals</code> and <code>t</code> only
-  and never touches <code>y</code> or <code>dy_vec</code>. A block that integrates or keeps memory
-  must stay on the interpreted path: give it no kernel.</li>
-<li><strong><code>execute()</code> stays the source of truth.</strong> The post-solve replay that fills
-  Scope histories calls <code>execute()</code> for user blocks, so the kernel and
-  <code>execute()</code> must compute the same function.</li>
+<li><strong>The kernel keeps no memory of its own.</strong> The closure is a function of <code>t</code>,
+  <code>y</code> and <code>signals</code>. The adaptive solver calls it at trial times, out of order,
+  so it cannot count calls or store a previous value. Without declared states
+  (next subsection) it is algebraic: it computes its output from <code>signals</code> and
+  <code>t</code> and never touches <code>y</code> or <code>dy_vec</code>. A block with any other memory (a
+  delay, a counter) must stay on the interpreted path: give it no kernel.</li>
+<li><strong><code>execute()</code> and an algebraic kernel must compute the same function.</strong> The
+  post-solve replay that fills Scope histories calls <code>execute()</code> for a user
+  block without states.</li>
+<li><strong>Inputs may be scalars or arrays.</strong> Upstream blocks publish either, often a
+  1-element array. <code>signal_scalar(signals, src)</code> from
+  <code>diablos.core.engine.compiler_kernels</code> reads a scalar input safely.</li>
 <li><strong>Built-in names are reserved.</strong> A user module that registers <code>@kernel</code> or
   <code>@events</code> under a built-in's name (say <code>"Gain"</code>) is ignored with a warning;
   it cannot replace the engine's own kernel.</li>
@@ -2776,6 +2819,73 @@ project was opened first. For the same reason a user block never picks up a
 built-in kernel whose canonical name it happens to share, and
 <code>get_kernel_builder(name)</code> without a block only sees the built-in registry.</p>
 <p><code>docs/examples/custom_kernel_template.py</code> is a complete, working example.</p>
+<h3 id="continuous-states">Continuous states<a class="headerlink" href="#continuous-states" title="Permanent link">&para;</a></h3>
+<p>A user block that integrates an ODE declares its states with
+<code>continuous_states(params)</code>, and its kernel writes the derivatives. This is the
+core of <code>docs/examples/custom_state_kernel_template.py</code>, the lag
+<code>x' = (gain*u - x)/tau</code>, <code>y = x</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">LagExampleBlock</span><span class="p">(</span><span class="n">BaseBlock</span><span class="p">):</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">continuous_states</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>        <span class="k">return</span> <span class="p">[</span><span class="nb">float</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="s2">"x0"</span><span class="p">])]</span>     <span class="c1"># one state, starting at x0</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">direct_feedthrough</span> <span class="o">=</span> <span class="kc">False</span>           <span class="c1"># y = x does not read u</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="nd">@kernel</span><span class="p">(</span><span class="s2">"Lagexample"</span><span class="p">)</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="k">def</span><span class="w"> </span><span class="nf">build_lag_example</span><span class="p">(</span><span class="n">ctx</span><span class="p">):</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>    <span class="n">b_name</span> <span class="o">=</span> <span class="n">ctx</span><span class="o">.</span><span class="n">b_name</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="n">src</span> <span class="o">=</span> <span class="n">ctx</span><span class="o">.</span><span class="n">input_sources</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="n">ctx</span><span class="o">.</span><span class="n">input_sources</span> <span class="k">else</span> <span class="kc">None</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="n">gain</span><span class="p">,</span> <span class="n">tau</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="s2">"gain"</span><span class="p">]),</span> <span class="nb">float</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="s2">"tau"</span><span class="p">])</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>    <span class="n">start</span><span class="p">,</span> <span class="n">size</span> <span class="o">=</span> <span class="n">ctx</span><span class="o">.</span><span class="n">state_map</span><span class="p">[</span><span class="n">b_name</span><span class="p">]</span>  <span class="c1"># this block's slice of y and dy_vec</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">exec_lag_example</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">dy_vec</span><span class="p">,</span> <span class="n">signals</span><span class="p">):</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>        <span class="n">x</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="n">start</span><span class="p">]</span>
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>        <span class="n">signals</span><span class="p">[</span><span class="n">b_name</span><span class="p">]</span> <span class="o">=</span> <span class="n">x</span>
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>        <span class="n">dy_vec</span><span class="p">[</span><span class="n">start</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">gain</span> <span class="o">*</span> <span class="n">signal_scalar</span><span class="p">(</span><span class="n">signals</span><span class="p">,</span> <span class="n">src</span><span class="p">)</span> <span class="o">-</span> <span class="n">x</span><span class="p">)</span> <span class="o">/</span> <span class="n">tau</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>    <span class="k">return</span> <span class="n">exec_lag_example</span>
+</code></pre></div>
+<p><strong><code>continuous_states(params)</code></strong> returns a non-empty 1-D array of finite
+numbers, or <code>None</code> for a block (or a parameter choice) without states.
+<code>params</code> holds the resolved values. The result may depend only on parameters
+whose names do not start with <code>_</code>: the compiled system is cached, and other
+keys do not trigger a recompile.</p>
+<p><strong><code>direct_feedthrough</code></strong> tells the solver whether an output reads the current
+input. With <code>False</code>, the solver takes the output from the states before it
+evaluates the rest of the diagram, so a feedback loop through the block is
+closed directly. The default <code>True</code> is always correct; a loop through such a
+block is then solved as an algebraic loop at every evaluation, which is
+slower. If a block says <code>False</code> and the kernel's output changes with its input,
+the compiled result is dropped: the interpreter runs the diagram with
+<code>execute()</code>, and the fallback reason names the block.</p>
+<p>The declaration does not reach the interpreter's search for algebraic loops,
+which runs before either solver. A loop of the block and a sampled controller
+with direct feedthrough is therefore refused with an error. Put a
+<code>ZeroOrderHold</code> in front of the controller.</p>
+<p>Rules for the kernel, besides the ones above:</p>
+<ul>
+<li><strong>Accept a missing input.</strong> With <code>direct_feedthrough = False</code> the kernel runs
+  once before its inputs exist, to publish its outputs, and once more with the
+  real inputs. In the first call <code>signal_scalar(signals, src)</code> and
+  <code>signals.get(src, 0.0)</code> give the scalar <code>0.0</code>, also where a vector will
+  arrive later; <code>B @ u</code> fails on that, so expand it to the expected length.</li>
+<li><strong>Assign derivatives, never accumulate.</strong> Write <code>dy_vec[i] = ...</code>, not <code>+=</code>:
+  one evaluation may call the kernel several times.</li>
+<li><strong>Do not modify <code>y</code>.</strong></li>
+<li><strong>Publish output port <code>p &gt; 0</code></strong> as <code>signals[f"{b_name}_out{p}"]</code>.</li>
+</ul>
+<p><code>execute()</code> is still required: it runs the block on the interpreter, with the
+integration scheme you write there. The kernel and <code>execute()</code> are then two
+implementations of one ODE, and keeping them in agreement is up to you. The
+compiled run, including its Scope traces, uses the kernel only.</p>
+<p>The diagram runs on the interpreter, with the reason in the log, when</p>
+<ul>
+<li>the block declares states but registers no kernel;</li>
+<li><code>continuous_states()</code> raises or returns anything else than described above;</li>
+<li>the block has a discrete sample time.</li>
+</ul>
+<p>Linearization and trim see the states like any built-in state; they are named
+after the block (<code>&lt;name&gt;</code>, or <code>&lt;name&gt;_x0</code>, <code>&lt;name&gt;_x1</code>, ...).</p>
 <hr />
 <h2 id="8-localization">8. Localization<a class="headerlink" href="#8-localization" title="Permanent link">&para;</a></h2>
 <p>The UI is translated through <code>src/diablos/core/i18n.py</code>; blocks participate in two narrow
@@ -2815,7 +2925,7 @@ copy shadows the user's own. In a development checkout the per-user folder
 resolves to the repository's own <code>blocks/</code> package and is skipped (it is
 already the built-in registry); use <code>DIABLOS_BLOCKS_PATH</code> or a project-local
 folder there.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nv">DIABLOS_BLOCKS_PATH</span><span class="o">=</span>~/my-diablos-blocks<span class="w"> </span>python<span class="w"> </span>diablos_modern.py
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nv">DIABLOS_BLOCKS_PATH</span><span class="o">=</span>~/my-diablos-blocks<span class="w"> </span>python<span class="w"> </span>diablos_modern.py
 </code></pre></div>
 <p>Only top-level <code>*.py</code> files are picked up. Names starting with <code>_</code> are skipped,
 so a shared helper can live next to your blocks as <code>_helpers.py</code> (import it
@@ -2859,11 +2969,11 @@ open normally. Analysis copies and experiment worker processes inherit the
 same registrations; an untrusted folder is never loaded by them either.</p>
 <hr />
 <h2 id="10-validating-your-block">10. Validating your block<a class="headerlink" href="#10-validating-your-block" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">diablos.blocks.base_block</span><span class="w"> </span><span class="kn">import</span> <span class="n">validate_block_class</span><span class="p">,</span> <span class="n">block_contract_errors</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">my_module</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyBlock</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">validate_block_class</span><span class="p">(</span><span class="n">MyBlock</span><span class="p">)</span>          <span class="c1"># raises BlockContractError with details</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">block_contract_errors</span><span class="p">(</span><span class="n">MyBlock</span><span class="p">))</span>  <span class="c1"># or get the list of problems</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">diablos.blocks.base_block</span><span class="w"> </span><span class="kn">import</span> <span class="n">validate_block_class</span><span class="p">,</span> <span class="n">block_contract_errors</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">my_module</span><span class="w"> </span><span class="kn">import</span> <span class="n">MyBlock</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="n">validate_block_class</span><span class="p">(</span><span class="n">MyBlock</span><span class="p">)</span>          <span class="c1"># raises BlockContractError with details</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">block_contract_errors</span><span class="p">(</span><span class="n">MyBlock</span><span class="p">))</span>  <span class="c1"># or get the list of problems</span>
 </code></pre></div>
 <p><code>validate_block_class</code> checks that the class</p>
 <ul>
@@ -2881,7 +2991,9 @@ same registrations; an untrusted folder is never loaded by them either.</p>
 <li>has an <code>execute()</code> accepting <code>time</code>, <code>inputs</code>, <code>params</code> <strong>and</strong> <code>**kwargs</code>;</li>
 <li>has a string <code>category</code>, a <code>shape</code> from the supported set, and an
   <code>io_editable</code> from <code>{None, "input", "output", "both"}</code>;</li>
-<li>defines <code>draw_icon</code> / <code>symbolic_execute</code> as callables when it defines them.</li>
+<li>has a <code>bool</code> <code>direct_feedthrough</code>;</li>
+<li>defines <code>draw_icon</code> / <code>symbolic_execute</code> / <code>continuous_states</code> as methods when
+  it defines them.</li>
 </ul>
 <p>The same check runs automatically: on every built-in block in a development
 checkout (violations are logged), and on every user block always (violations

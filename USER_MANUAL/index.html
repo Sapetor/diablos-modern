@@ -802,6 +802,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#resetting-an-integrator-at-an-event" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resetting an integrator at an event
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#compiled-vs-interpreted-execution" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3065,6 +3076,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#resetting-an-integrator-at-an-event" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resetting an integrator at an event
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#compiled-vs-interpreted-execution" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4079,6 +4101,21 @@ output step, where locating every crossing costs more than it buys.</p>
 mode), detection cannot converge. Rather than hang, DiaBloS logs a warning
 naming the offending block and finishes the run with a fixed step. Adding
 hysteresis to the switching element is the usual fix.</p>
+<h3 id="resetting-an-integrator-at-an-event">Resetting an integrator at an event<a class="headerlink" href="#resetting-an-integrator-at-an-event" title="Permanent link">&para;</a></h3>
+<p>Set the Integrator's <strong>reset</strong> parameter to <code>rising</code>, <code>falling</code> or <code>either</code> to
+add a <code>reset</code> input port. At that edge the state jumps to the initial condition.
+Set <strong>reset_to</strong> to <code>input</code> to add an <code>x0</code> port and take the new value from a
+signal, which is read just before the reset.</p>
+<p>A trigger counts as high when it is positive, and as low when it is zero or
+negative. <code>rising</code> is the change from low to high, so a 0-to-1 step resets the
+state once.</p>
+<p>Open <code>examples/bouncing_ball.diablos</code> for a worked example: the height triggers
+both resets, and a Gain of -0.8 on the velocity gives the rebound speed. The fast
+solver locates each impact. The interpreter resets at the next time step, so use
+a small step there.</p>
+<p>The bounces of the ball accumulate at a finite time (4.06 s in the example). A
+fast-solver run that reaches it stops with an error that names the block and the
+time. Shorten the run to end before it.</p>
 <h3 id="compiled-vs-interpreted-execution">Compiled vs interpreted execution<a class="headerlink" href="#compiled-vs-interpreted-execution" title="Permanent link">&para;</a></h3>
 <p><strong>Simulation → Enable Fast Solver (Experimental)</strong> (checked by default) selects
 the <em>compiled</em> path: the whole diagram is flattened into a single ODE
@@ -4326,7 +4363,34 @@ Saturation, Scope, SgProd, Sine, StateSpace, Step, Sum, Terminator, TranFn</p>
 DiscreteStateSpace, and TranFn / StateSpace / PID / Integrator / Deriv given a
 <code>sampling_time</code> (or inheriting one). The script runs them as the fast solver
 does: integration stops exactly at every sample instant, the blocks' difference
-equations update there (feeders first), and their outputs hold in between.</p>
+equations update there (feeders first), and their outputs hold in between.
+A sampled Integrator set to <code>RK4</code> takes one of its four stages per sample, in
+the app and in the script, so it advances by one sample time every four samples;
+the export gives a warning. Pick <code>FWD_EULER</code> or <code>TUSTIN</code> to integrate over
+elapsed time.</p>
+<p>A constant <code>TransportDelay</code> exports too when the solver is adaptive: the script
+stops at every multiple of the delay and reads the recorded history of the
+input, as the fast solver does. The recorded history is split where a
+Saturation or Abs has a corner, also when its input jumps across the corner, so
+a saturated actuator with dead time keeps the solver's accuracy.</p>
+<p>The fast solver gets two kinds of delayed jump wrong. The script repeats its
+result and the export gives a warning. Compare with the fast solver turned off:</p>
+<ul>
+<li>a Step edge or a sampled value whose delayed copy arrives exactly at a sample
+  instant of another sampled block (a delay of 0.1 s between two ZeroOrderHold
+  blocks at 0.1 s, say) can be sampled one period late;</li>
+<li>a jump that passes through two delays in series distorts the second delay's
+  output around the jump, by less with a smaller time step. This does not happen
+  when the jump crosses a limit of a Saturation, or the zero of an Abs, between
+  the two delays.</li>
+</ul>
+<p>The menu command shows the warnings in a dialog after it writes the file; the
+<code>export-python</code> command logs them.</p>
+<p>A loop of sampled blocks with no continuous state in it exports when one of them
+is strictly proper (a discrete transfer function with a delay, a sampled
+Integrator). One sampled block without a delay that feeds itself, such as a
+ZeroOrderHold round a Gain, exports with a warning: the fast solver and the
+script both read the block's output from one sample earlier.</p>
 <p>Subsystems are flattened first, so a diagram built from these blocks inside
 subsystems still exports.</p>
 <p><strong>Limitations.</strong> The exporter refuses rather than emitting broken code, listing
@@ -4336,10 +4400,14 @@ the offending blocks:</p>
   and <code>Hysteresis</code> / <code>StateVariable</code> (path- or RNG-dependent), the PDE and
   Field families, <code>MathFunction</code> (arbitrary user expressions), and
   <code>RateLimiter</code></li>
+<li>an Integrator with an event-triggered reset</li>
 <li>a <code>sampling_time</code> on a block that cannot be sampled (a Gain, say), a
-  sampled block with no rate to run at, a sampled Integrator set to <code>RK4</code>, and
-  sampled blocks that feed each other through direct-feedthrough blocks with
-  no continuous state between them</li>
+  sampled block with no rate to run at, and two or more sampled blocks that feed
+  each other when none of them delays its input: such a loop has no defined
+  update order</li>
+<li>a <code>TransportDelay</code> with a delay of zero or less, or under the fixed-step
+  <code>Euler</code> / <code>RK4</code> settings (both run on the interpreter), and
+  <code>VariableTransportDelay</code></li>
 <li>zero-crossing events: the script does not locate switching instants, so on
   a diagram with a Saturation or a Step inside a loop it agrees with the fast
   solver to solver tolerance rather than exactly</li>

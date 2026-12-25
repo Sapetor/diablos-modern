@@ -1029,10 +1029,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#relays-at-a-jump" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Relays at a jump
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-chattering-guard" class="md-nav__link">
     <span class="md-ellipsis">
       
         The chattering guard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#state-resets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        State resets
       
     </span>
   </a>
@@ -2376,10 +2398,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#relays-at-a-jump" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Relays at a jump
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-chattering-guard" class="md-nav__link">
     <span class="md-ellipsis">
       
         The chattering guard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#state-resets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        State resets
       
     </span>
   </a>
@@ -2666,7 +2710,7 @@ machinery.</p>
 </tr>
 <tr>
 <td><code>Step</code></td>
-<td><code>t - delay</code> (<code>up</code>/<code>down</code> shapes), monotonic</td>
+<td><code>t - delay</code> (<code>up</code>/<code>down</code> shapes), monotonic; every half period of a <code>pulse</code></td>
 </tr>
 <tr>
 <td><code>Ramp</code></td>
@@ -2680,12 +2724,18 @@ machinery.</p>
 <td><code>PRBS</code></td>
 <td>bit boundaries (<code>t</code> a multiple of <code>bit_time</code>)</td>
 </tr>
+<tr>
+<td><code>Integrator</code> with <code>reset</code> set</td>
+<td>the reset input (see <a href="#state-resets">State resets</a>)</td>
+</tr>
 </tbody>
 </table>
 <p><code>Hysteresis</code> is compilable <em>only</em> while detection is on: its latch is
 path-dependent, so it can be part of an ODE right-hand side only if the mode is
 frozen for the length of each segment and flipped exclusively at a located
-switching instant. With detection off the diagram falls back to the interpreter.</p>
+switching instant. With detection off the diagram falls back to the interpreter.
+An <code>Integrator</code> with a reset is compilable only while detection is on, for the
+same reason: its state jumps at the located instant and nowhere else.</p>
 <p>Not covered: <code>RateLimiter</code> (its compiled form is a stiff first-order chase, and
 a guard on that chase grazes its own clip boundary repeatedly rather than
 crossing it cleanly), and <code>ceil</code>/<code>floor</code> in <code>MathFunction</code> (an unbounded event
@@ -2708,7 +2758,11 @@ drop just its own events while the rest of the diagram keeps theirs.</p>
 the compiled RHS; the runner never learns about individual block types. An
 <code>EventSpec</code> may also carry <code>on_event</code> (a discrete update applied at the root --
 this is how the relay latch flips), <code>on_start</code> (reconcile a mode with the
-initial condition), <code>direction</code>, and <code>monotonic</code>.</p>
+initial condition), <code>on_jump</code> (derive the mode again wherever a signal has
+jumped, see <a href="#relays-at-a-jump">Relays at a jump</a>), <code>direction</code>, <code>monotonic</code>, and
+<code>state_reset</code> (the update writes the ODE state, see <a href="#state-resets">State resets</a>).
+A block that holds a latch needs <code>on_jump</code>, because a jump over its threshold
+has no root to locate.</p>
 <h3 id="the-restart-algorithm">The restart algorithm<a class="headerlink" href="#the-restart-algorithm" title="Permanent link">&para;</a></h3>
 <p>Integration proceeds in segments. Every event is registered as <em>terminal</em>, so a
 segment ends at the first located root:</p>
@@ -2736,6 +2790,17 @@ run). The step is therefore capped at the output <code>dt</code> whenever any re
 event is non-monotonic. Pure time events (<code>Step</code>, <code>Ramp</code>) are marked monotonic
 and skip the cap, which keeps it away from the many diagrams whose only
 discontinuity is a step.</p>
+<h3 id="relays-at-a-jump">Relays at a jump<a class="headerlink" href="#relays-at-a-jump" title="Permanent link">&para;</a></h3>
+<p>The root finder sees a relay's input cross a threshold only inside a segment. An
+input that jumps between two segments (an Integrator is reset, a
+<code>ZeroOrderHold</code> takes a sample, another relay switches) can pass a threshold
+without a root. After every event and sample the solver therefore compares each
+<code>Hysteresis</code> input with both thresholds and sets the mode as the interpreter
+does: high at or above <code>upper</code>, low at or below <code>lower</code>, unchanged between them.
+At a state reset this happens twice, with the value before the reset and with
+the value after it. A sawtooth that is reset exactly when it reaches <code>upper</code>
+switches the relay to high, and then to low if the reset value is at or below
+<code>lower</code>. An output point at the instant of a reset shows the relay before it.</p>
 <h3 id="the-chattering-guard">The chattering guard<a class="headerlink" href="#the-chattering-guard" title="Permanent link">&para;</a></h3>
 <p>A relay in sliding mode switches infinitely often in finite time; each restart
 then lands on the previous one and the run never reaches <code>t_end</code>. Two bounds
@@ -2754,6 +2819,46 @@ terminates and matches what the interpreter would have produced.</p>
 <p>Blocks holding a discrete mode (<code>Hysteresis</code>) are unfrozen at the same moment,
 so they resume updating from the right-hand side instead of waiting for events
 that will no longer arrive.</p>
+<p>A diagram with a state reset does not get the fixed-step tail. The run stops
+with an error instead, as described next.</p>
+<h3 id="state-resets">State resets<a class="headerlink" href="#state-resets" title="Permanent link">&para;</a></h3>
+<p>An <code>Integrator</code> with <code>reset</code> set to <code>rising</code>, <code>falling</code> or <code>either</code> has a scalar
+<code>reset</code> input. At an edge of that input its state jumps to <code>init_conds</code>, or to
+the <code>x0</code> input when <code>reset_to</code> is <code>input</code>. <code>examples/bouncing_ball.diablos</code> uses
+two of them.</p>
+<ul>
+<li><strong>Edge.</strong> The trigger has two levels: positive, and zero or negative.
+  <code>rising</code> is the change to positive, <code>falling</code> the change to zero or negative.
+  The value at the start of the run is not an edge.</li>
+<li><strong>Value.</strong> <code>x0</code> is read just before the reset. Integrators that reset at the
+  same instant all read the values from before it.</li>
+<li><strong>Where edges are looked for.</strong> The root finder locates an edge inside a
+  segment. The trigger can also jump between two segments: at a <code>Step</code>, at a
+  sample instant, or because another Integrator was reset. The solver compares
+  the trigger before and after each of these instants and applies the reset
+  there. scipy reports one root per segment, so a second trigger with the same
+  root is found by the same comparison.</li>
+<li><strong>Output and samples.</strong> A grid point or a sample instant that coincides with a
+  reset takes the value before it, as on the interpreter: a <code>ZeroOrderHold</code> at
+  the end of an integrate-and-dump period holds the full integral. Two instants
+  coincide when they are less than 1e-9 of the run length apart. The sampled
+  blocks update first, so a reset at the same instant uses their new outputs.</li>
+<li><strong>Accumulation.</strong> The impacts of a bouncing ball get closer together and
+  accumulate at a finite time. The solver cannot integrate past that time. This
+  is only checked for a trigger that depends on the Integrator it resets. The
+  run stops with <code>state resets of &lt;block&gt; accumulate near t=...</code>, no trace is
+  kept, and the interpreter does not run instead. End the simulation before that
+  time, or change the model. Resets that set each other off more than 20 times
+  at one instant, a reset whose value has the wrong size, and a run that reaches
+  the event cap are also errors.</li>
+<li><strong>Missed contact.</strong> A ball that starts at rest exactly on the floor, or that
+  hits it with a restitution of zero, leaves no further falling edge and falls
+  through. The reset acts at an edge and does not hold the state afterwards.</li>
+<li><strong>Fallbacks.</strong> The interpreter runs the diagram when detection is off, when
+  the block's own <code>zero_crossing</code> is <code>off</code>, and under the fixed-step <code>Euler</code> and
+  <code>RK4</code> settings. It sees an edge at the next time step, so each reset is late by
+  up to one step.</li>
+</ul>
 <h3 id="cost">Cost<a class="headerlink" href="#cost" title="Permanent link">&para;</a></h3>
 <p>Registering no events costs nothing: the <code>events=</code> argument is skipped entirely
 and the solver is called exactly as before. Measured on this repo's examples
@@ -2783,7 +2888,8 @@ The result has the adaptive solver's accuracy: on the PathSim platoon
 benchmark (<code>docs/BENCHMARK_PATHSIM.md</code>, S3) the 50-vehicle case went from
 1.8e-2 in 16 s on the interpreter to 2.4e-9 in 7.4 s. A delay of zero,
 <code>VariableTransportDelay</code> and the fixed-step <code>Euler</code>/<code>RK4</code> settings keep the
-interpreter; the linearizer and the Python exporter refuse a delay. Details:
+interpreter, and the linearizer refuses a delay. The Python exporter writes the
+same scheme into the script and refuses the cases the interpreter keeps. Details:
 <a href="../SOLVER_SEMANTICS/#62-what-compiles">SOLVER_SEMANTICS.md, section 6.2</a>.</p>
 <h2 id="special-handling">Special Handling<a class="headerlink" href="#special-handling" title="Permanent link">&para;</a></h2>
 <h3 id="zero-state-systems-pure-algebraic">Zero-State Systems ("Pure Algebraic")<a class="headerlink" href="#zero-state-systems-pure-algebraic" title="Permanent link">&para;</a></h3>
