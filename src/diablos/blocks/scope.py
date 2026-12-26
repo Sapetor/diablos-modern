@@ -1,4 +1,5 @@
 from diablos.blocks.base_block import BaseBlock
+from diablos.blocks.input_helpers import fit_channels
 import numpy as np
 import logging
 
@@ -79,6 +80,17 @@ class ScopeBlock(BaseBlock):
         path.quadTo(0.7, 1.0, 0.9, 0.6)
         return path
 
+    @staticmethod
+    def _channel_labels(params):
+        """One label per channel: the ``labels`` parameter, padded or cut."""
+        labels = params.get("labels", "default")
+        if labels == "default":
+            labels = params.get("_name_", "scope") + "-0"
+        labels = labels.replace(" ", "").split(",")[: params["vec_dim"]]
+        for i in range(len(labels), params["vec_dim"]):
+            labels.append(params["_name_"] + "-" + str(i))
+        return labels
+
     def execute(self, time, inputs, params, **kwargs):
         """
         Collect input signals for plotting.
@@ -116,18 +128,9 @@ class ScopeBlock(BaseBlock):
             logger.debug(f"Scope {params.get('_name_', 'unknown')} initializing, inputs: {inputs}")
             combined_input = [_coerce(inputs[p]) for p in sorted(inputs.keys())]
             aux_vector = np.concatenate(combined_input) if combined_input else np.array([0.0])
+            params["_port_widths_"] = [part.size for part in combined_input] or [1]
             params["vec_dim"] = len(aux_vector)
-
-            labels = params.get("labels", "default")
-            if labels == "default":
-                labels = params.get("_name_", "scope") + "-0"
-            labels = labels.replace(" ", "").split(",")
-            if len(labels) >= params["vec_dim"]:
-                labels = labels[: params["vec_dim"]]
-            else:
-                for i in range(len(labels), params["vec_dim"]):
-                    labels.append(params["_name_"] + "-" + str(i))
-            params["vec_labels"] = labels
+            params["vec_labels"] = self._channel_labels(params)
             params["_init_start_"] = False
             logger.debug(
                 f"Scope {params.get('_name_', 'unknown')} initialized, vec_labels: {params['vec_labels']}"
@@ -143,20 +146,25 @@ class ScopeBlock(BaseBlock):
             params["vector"] = buf[: buf.size]
         else:
             combined_input = [_coerce(inputs[p]) for p in sorted(inputs.keys())]
-            new_sample = np.asarray(
-                np.concatenate(combined_input) if combined_input else np.array([0.0]), dtype=float
-            )
-            # If per-sample dimension changed since last init (e.g. user added
-            # a port between sims), re-initialize instead of producing a
-            # ragged buffer.
-            expected_dim = params.get("vec_dim", new_sample.size)
-            if new_sample.size != expected_dim:
-                buf = new_sample.copy()
-                params["_scope_buf_"] = buf
-                params["_scope_len_"] = buf.size
+            combined_input = combined_input or [np.array([0.0])]
+            widths = params.get("_port_widths_")
+            if not isinstance(widths, list) or len(widths) != len(combined_input):
+                # The number of connected ports changed: start over.
+                new_sample = np.concatenate(combined_input).astype(float)
+                params["_port_widths_"] = [part.size for part in combined_input]
+                params["_scope_buf_"] = new_sample
+                params["_scope_len_"] = new_sample.size
                 params["vec_dim"] = new_sample.size
-                params["vector"] = buf[: buf.size]
+                params["vector"] = new_sample[: new_sample.size]
             else:
+                new_sample, widths, columns = fit_channels(combined_input, widths)
+                if columns is not None:
+                    recorded = params["vector"].reshape(-1, params["vec_dim"])[:, columns]
+                    params["_scope_buf_"] = params["vector"] = recorded.ravel()
+                    params["_scope_len_"] = recorded.size
+                    params["_port_widths_"] = widths
+                    params["vec_dim"] = new_sample.size
+                    params["vec_labels"] = self._channel_labels(params)
                 buf = params.get("_scope_buf_")
                 cur_len = int(params.get("_scope_len_", 0))
                 # Rebuild if the buffer is missing/stale (e.g. a prior fast-path

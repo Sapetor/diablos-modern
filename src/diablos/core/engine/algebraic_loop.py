@@ -16,7 +16,9 @@ the snapshot with the solved inputs, which is the step's real execution.
 
 Not supported (the engine keeps rejecting these, naming the block): members
 with a discrete sample time, whose sample schedule lives on the DBlock rather
-than in params, and external (stub) blocks.
+than in params, and external (stub) blocks. A strictly proper user block
+breaks a loop with a discrete member instead (``_init_break_loop`` in
+``simulation_engine.py``).
 """
 
 import copy
@@ -87,8 +89,8 @@ class AlgebraicLoop:
                 raise AlgebraicLoopError(
                     f"Algebraic loop {self.names} contains the discrete block {b.name}; "
                     "loops through discrete-rate blocks are not supported. "
-                    "Break the loop with a ZeroOrderHold, a Delay or a built-in strictly "
-                    "proper block (a user block counts as feedthrough here).",
+                    "Break the loop with a ZeroOrderHold, a Delay or a strictly proper block "
+                    "(for a user block: states and direct_feedthrough = False).",
                     b.name,
                 )
 

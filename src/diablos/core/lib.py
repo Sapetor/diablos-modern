@@ -1463,8 +1463,9 @@ class DSim:
         higher hierarchy level) the DiscreteTranFn behind the ZOH did exactly
         that, latched the stale sample, and the controller acted one full
         period late. When holding back stalls every block, the loop is
-        algebraic through the producer and the hold is dropped for the rest of
-        the step, so the stale value breaks the loop as it did before.
+        algebraic through the producer. The hold is then dropped for the blocks
+        that lead back to it, so the stale value breaks the loop, and the other
+        consumers still wait for the fresh one.
 
         Returns False when a block failed and the run has been stopped.
         """
@@ -1474,8 +1475,13 @@ class DSim:
         loops = self.engine.algebraic_loops
         in_loop = {name for loop in loops for name in loop.names}
 
+        released = set()
+
+        def pending_producers(block):
+            return [p for p in waits_on.get(block.name, ()) if not p.computed_data]
+
         def held(block):
-            return hold and any(not p.computed_data for p in waits_on.get(block.name, ()))
+            return hold and block.name not in released and bool(pending_producers(block))
 
         while True:
             outer_progressed = False
@@ -1511,7 +1517,15 @@ class DSim:
                     )
                     or any(loop.is_pending() and loop.is_ready() for loop in loops)
                 ):
-                    hold = False
+                    cyclic = {
+                        b.name
+                        for b in current_blocks
+                        if not b.computed_data
+                        and b.name not in released
+                        and self.engine.leads_to(b, {p.name for p in pending_producers(b)})
+                    }
+                    released |= cyclic
+                    hold = bool(cyclic)
                     continue
                 stuck = [loop.names for loop in loops if loop.is_pending()]
                 if stuck:
@@ -1528,7 +1542,11 @@ class DSim:
         """Map consumer name -> feedthrough memory blocks (b_type 2) feeding it."""
         waits_on = {}
         for block in current_blocks:
-            if block.b_type != 2 or block.name not in self.memory_blocks:
+            if (
+                block.b_type != 2
+                or block.name not in self.memory_blocks
+                or block.name in self.engine.state_output_blocks
+            ):
                 continue
             for consumer, _, _ in self.engine._propagation_targets(block.name):
                 waits_on.setdefault(consumer.name, []).append(block)
@@ -1575,7 +1593,8 @@ class DSim:
         # memory blocks (b_type 1) are untouched: their output really does
         # depend only on past inputs, so the first pass's value is the correct
         # one.
-        if is_memory and block.b_type == 2:
+        state_output = block.name in self.engine.state_output_blocks
+        if is_memory and block.b_type == 2 and not state_output:
             self.engine.propagate_outputs(block, out_value, count=False)
 
         # The computed_data booleans are updated in the global list as well as in the block itself

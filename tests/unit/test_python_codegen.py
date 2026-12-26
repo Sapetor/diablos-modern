@@ -766,28 +766,19 @@ def _wire(blocks, wires, sim_time, sim_dt=0.01):
     return b
 
 
-def _rk4_stage_sequence(n, ts, x0, feed):
-    """Held outputs of a sampled RK4 Integrator at instants ``0 .. n - 1``.
-
-    Written from the scheme, not from the block: samples come in groups of
-    four, ``feed(k, held)`` is the input read at instant ``k``, and the holder
-    shows ``x``, ``x + K1/2``, ``x + K2/2``, ``x + K3`` over the group.
-    """
-    held, x, stages = [], np.asarray(x0, dtype=float), []
-    for k in range(n):
-        weight = (0.0, 0.5, 0.5, 1.0)[k % 4]
-        held.append(x + weight * stages[-1] if stages else x)
-        stages.append(ts * np.asarray(feed(k, held[-1]), dtype=float))
-        if len(stages) == 4:
-            x = x + (stages[0] + 2 * stages[1] + 2 * stages[2] + stages[3]) / 6
-            stages = []
-    return np.array(held)
+def _euler_sequence(n, ts, x0, feed):
+    """``x[k + 1] = x[k] + ts * feed(k, x[k])`` at instants ``0 .. n - 1``."""
+    x = [np.asarray(x0, dtype=float)]
+    for k in range(n - 1):
+        x.append(x[-1] + ts * np.asarray(feed(k, x[-1]), dtype=float))
+    return np.array(x)
 
 
 @pytest.mark.unit
 @pytest.mark.slow
 class TestSampledRk4Integrator:
-    """One Runge-Kutta stage per sample instant, as the app runs the block."""
+    """The input is held over the sample, so RK4's four stages agree and one
+    step per sample is the Euler step, in the app and in the script."""
 
     TS = 0.1
 
@@ -797,7 +788,7 @@ class TestSampledRk4Integrator:
         return np.ravel(generated[label])[np.searchsorted(t, k * self.TS - 1e-9)]
 
     @pytest.mark.parametrize("method", ["RK4", "RK45"])  # RK45: the legacy spelling
-    def test_open_loop_matches_the_stage_recursion(self, qapp, tmp_path, method):
+    def test_open_loop_takes_one_step_per_sample(self, qapp, tmp_path, method):
         b = _wire(
             [
                 ("u", "Sine", {"amplitude": 1.0, "omega": 3.0, "init_angle": 0.4}),
@@ -813,9 +804,7 @@ class TestSampledRk4Integrator:
         )
         generated, reference = _export_and_reference(b, tmp_path)
         y = self._at_instants(generated, "y")
-        exact = _rk4_stage_sequence(
-            y.size, self.TS, 0.5, lambda k, _: np.sin(3.0 * k * self.TS + 0.4)
-        )
+        exact = _euler_sequence(y.size, self.TS, 0.5, lambda k, _: np.sin(3.0 * k * self.TS + 0.4))
         # Difference equations only: nothing but rounding separates them.
         assert np.max(np.abs(y - exact)) <= 1e-12
         assert _max_diff(generated, reference) <= 1e-12
@@ -854,10 +843,10 @@ class TestSampledRk4Integrator:
             return 1.0 - plant[-2]
 
         v = self._at_instants(generated, "v")
-        exact = _rk4_stage_sequence(v.size, self.TS, 0.0, feed)
+        exact = _euler_sequence(v.size, self.TS, 0.0, feed)
         # rtol 1e-9 for RK45; dt^4 / 120 = 8e-11 per time constant for RK4.
         assert np.max(np.abs(v - exact)) <= 1e-8
-        assert np.max(np.abs(self._at_instants(generated, "p") - plant[:-1])) <= 1e-8
+        assert np.max(np.abs(self._at_instants(generated, "p") - plant)) <= 1e-8
         assert _max_diff(generated, reference) <= 1e-9
 
     def test_vector_input_expands_a_scalar_initial_condition(self, qapp, tmp_path):
@@ -886,13 +875,13 @@ class TestSampledRk4Integrator:
         exec(source.generate(), namespace)
         namespace["simulate"]()
         held = [list(h.values())[0] for _, h in namespace["HELD_HISTORY"]]
-        exact = _rk4_stage_sequence(5, self.TS, [0.5, 0.5], lambda k, _: [1.0, -2.0])
+        exact = _euler_sequence(5, self.TS, [0.5, 0.5], lambda k, _: [1.0, -2.0])
         for k in range(1, 5):
             np.testing.assert_allclose(held[k], exact[k], atol=1e-14)
 
     def test_a_scope_on_a_vector_with_a_scalar_initial_condition(self, qapp, tmp_path):
-        """The first held value has width 1, the later ones 2: like the app, the
-        Scope keeps its first width, over all its ports."""
+        """The first held value has width 1, the later ones 2: the initial
+        condition holds for both channels, also next to another port."""
         b = _wire(
             [
                 ("u", "Constant", {"value": [1.0, -2.0]}),
@@ -902,16 +891,18 @@ class TestSampledRk4Integrator:
                     "Integrator",
                     {"init_conds": 0.1, "method": "RK4", "sampling_time": self.TS},
                 ),
-                ("one", "Scope", {"labels": "a"}, 1, 0),
-                ("two", "Scope", {"labels": "b, c"}, 2, 0),
+                ("one", "Scope", {"labels": "a, b"}, 1, 0),
+                ("two", "Scope", {"labels": "c, d, e"}, 2, 0),
             ],
             [("u", "i", 0), ("i", "one", 0), ("i", "two", 0), ("k", "two", 1)],
             sim_time=1.0,
         )
         generated, reference = _export_and_reference(b, tmp_path)
         assert set(generated.files) == {"t"} | set(reference["signals"])
-        exact = _rk4_stage_sequence(11, self.TS, 0.1, lambda k, _: 1.0)
-        np.testing.assert_allclose(self._at_instants(generated, "a"), exact, atol=1e-14)
+        k = np.arange(11)
+        first, second = 0.1 + 0.1 * k, 0.1 - 0.2 * k
+        for label, exact in zip("abcde", (first, second, first, second, 7.0 + 0.0 * k)):
+            np.testing.assert_allclose(self._at_instants(generated, label), exact, atol=1e-14)
         assert _max_diff(generated, reference) <= 1e-14
 
     def test_a_run_ending_off_the_output_grid(self, qapp, tmp_path):
@@ -932,12 +923,12 @@ class TestSampledRk4Integrator:
             sim_dt=0.1,
         )
         generated, reference = _export_and_reference(b, tmp_path)
-        held = _rk4_stage_sequence(5, 0.25, 0.0, lambda k, _: 1.0)
+        held = _euler_sequence(5, 0.25, 0.0, lambda k, _: 1.0)
         assert np.ravel(generated["x"])[-1] == pytest.approx(0.25 * held[:4].sum(), abs=1e-9)
         assert _max_diff(generated, reference) <= 1e-12
 
-    def test_the_quarter_rate_is_reported(self):
-        """Four samples per Ts of integration: right for the app, worth a warning."""
+    def test_no_warning(self):
+        """It used to advance by one Ts every four samples, with a warning."""
         blocks = [
             FakeBlock("const0", "Constant", {"value": 1.0}, 0, 1),
             FakeBlock(
@@ -946,8 +937,7 @@ class TestSampledRk4Integrator:
         ]
         generator = PythonCodeGenerator(blocks, [FakeLine("const0", 0, "int1", 0)])
         generator.generate()
-        assert len(generator.warnings) == 1
-        assert "int1" in generator.warnings[0] and "every four samples" in generator.warnings[0]
+        assert generator.warnings == []
 
 
 @pytest.mark.unit
@@ -983,11 +973,7 @@ class TestSampledLoops:
         [
             # y[k+1] = y[k] - 0.3 y[k]
             ("Integrator", {"init_conds": 1.0, "method": "FWD_EULER"}, 0.7 ** np.arange(11)),
-            (
-                "Integrator",
-                {"init_conds": 1.0, "method": "RK4"},
-                _rk4_stage_sequence(11, 0.1, 1.0, lambda k, held: -3.0 * held),
-            ),
+            ("Integrator", {"init_conds": 1.0, "method": "RK4"}, 0.7 ** np.arange(11)),
             # x[k+1] = 0.5 x[k] - 3 x[k]
             (
                 "DiscreteStateSpace",
@@ -1076,7 +1062,7 @@ class TestSampledLoops:
             ("e", "Sum", {"sign": "+-"}, 2, 1),
             ("z", "ZeroOrderHold", {"sampling_time": 0.1}),
             ("i", "Integrator", {"init_conds": 0.0, "method": "FWD_EULER", "sampling_time": 0.1}),
-            ("sc", "Scope", {"labels": "y"}, 1, 0),
+            ("sc", "Scope", {"labels": "y" if off_grid else "y, y2"}, 1, 0),
         ]
         wires = [("r", "e", 0), ("i", "e", 1), ("e", "z", 0), ("z", "i", 0), ("i", "sc", 0)]
         if off_grid:
@@ -1086,9 +1072,11 @@ class TestSampledLoops:
         b = _wire(blocks, wires, sim_time=1.05 if off_grid else 1.0, sim_dt=0.1)
         generated, app = _export_and_reference(b, tmp_path)
         assert _max_diff(generated, app) <= 1e-9
-        # The app shows the first channel only, see tasks/todo.md.
         y = np.ravel(generated["y"])
-        np.testing.assert_allclose(y, 1.0 - 0.9 ** np.arange(y.size), atol=1e-12)
+        exact = 1.0 - 0.9 ** np.arange(y.size)
+        np.testing.assert_allclose(y, exact, atol=1e-12)
+        if not off_grid:
+            np.testing.assert_allclose(np.ravel(generated["y2"]), 0.5 * exact, atol=1e-12)
 
     def test_holds_that_feed_each_other_are_refused(self, qapp, tmp_path):
         from diablos.core import cli
@@ -1156,7 +1144,7 @@ def _delay_cases():
         # No continuous state at all.
         "sine": lambda: (
             _delayed_source("Sine", {"amplitude": 1.0, "omega": 3.0, "init_angle": 0.0}),
-            {"y": lambda t: np.where(t > 0.3 + 1e-9, np.sin(3.0 * (t - 0.3)), 0.5)},
+            {"y": lambda t: np.where(t > 0.3 - 1e-9, np.sin(3.0 * (t - 0.3)), 0.5)},
         ),
         # Sample instants and k*tau coincide; segments exactly tau long.
         "held": lambda: (
@@ -1241,19 +1229,6 @@ class TestDelayExport:
                     np.testing.assert_array_equal(a[key], b[key])
             else:
                 np.testing.assert_array_equal(a, b)
-
-    def test_an_incomplete_jump_check_is_reported(self, qapp, tmp_path, monkeypatch):
-        from diablos.core import cli
-        from diablos.core.export import python_codegen
-
-        path = str(tmp_path / "held.diablos")
-        _delay_cases()["held"]()[0].save(path)
-        dsim, _ = cli.load_diagram(path)
-        for limit, reported in ((20000, False), (2, True)):
-            monkeypatch.setattr(python_codegen, "_MAX_JUMPS", limit)
-            generator = PythonCodeGenerator(dsim.blocks_list, dsim.line_list)
-            generator.generate()
-            assert any("stopped after 2 jumps" in w for w in generator.warnings) is reported
 
     def test_networked_loop_matches_exact_propagation(self, qapp, tmp_path):
         """Sampled P control (Ts = 0.1) of 1/s through a 0.15 s actuator delay.
@@ -1556,18 +1531,14 @@ class TestDelayExport:
 
     @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
     def test_a_jump_onto_the_clip_level(self, qapp, tmp_path, sim_dt):
-        """A delayed step of exactly the limit. The fast solver stops with an error
-        here (tasks/todo.md), so only the closed form is compared."""
-        from diablos.core import cli
-
+        """A delayed step of exactly the limit, which then rests on it."""
         sat = [("n", "Saturation", {"min": -0.5, "max": 0.5})]
         step = ("Step", {"value": 0.5, "delay": 0.5, "type": "up"})
-        path, script = str(tmp_path / "d.diablos"), str(tmp_path / "d.py")
-        self._two_delays(step, 0.33, 0.27, 2.0, sim_dt, sat).save(path)
-        cli.export_python(path, out_path=script)
-        out = _run_generated(script, str(tmp_path / "o.npz"), ["--no-plot"])
-        exact = 0.5 * np.maximum(np.ravel(out["t"]) - 1.1, 0.0)
-        np.testing.assert_allclose(np.ravel(out["x"]), exact, atol=1e-9)
+        b = self._two_delays(step, 0.33, 0.27, 2.0, sim_dt, sat)
+        generated, reference = _export_and_reference(b, tmp_path)
+        exact = 0.5 * np.maximum(np.ravel(generated["t"]) - 1.1, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["x"]), exact, atol=1e-9)
+        assert _max_diff(generated, reference) <= 1e-9
 
     @pytest.mark.parametrize("solver", ["RK45", "LSODA"])
     @pytest.mark.parametrize("sim_dt", [0.01, 0.05])
@@ -1605,35 +1576,19 @@ class TestDelayExport:
         # Smooth after that; the two runs stop their solvers at different points.
         assert _max_diff(generated, reference) <= 1e-8
 
-    @staticmethod
-    def _warnings(builder, tmp_path):
-        from diablos.core import cli
-
-        path = str(tmp_path / "w.diablos")
-        builder.save(path)
-        dsim, sim = cli.load_diagram(path)
-        generator = PythonCodeGenerator(
-            dsim.blocks_list, dsim.line_list, sim_time=sim["sim_time"], sim_dt=sim["sim_dt"]
-        )
-        generator.generate()
-        return generator.warnings
-
     @pytest.mark.parametrize(
-        "source, ts1, tau, late",
+        "source, ts1, tau",
         [
-            ("Ramp", 0.1, 0.1, True),
-            ("Ramp", 0.2, 0.1, True),
-            ("Ramp", 0.1, 0.15, False),
-            ("Ramp", 0.4, 0.2, False),
-            ("Step", None, 0.1, True),
-            ("Step", None, 0.15, False),
+            ("Ramp", 0.1, 0.1),
+            ("Ramp", 0.2, 0.1),
+            ("Ramp", 0.1, 0.15),
+            ("Ramp", 0.4, 0.2),
+            ("Step", None, 0.1),
+            ("Step", None, 0.15),
         ],
     )
-    def test_a_jump_delayed_onto_a_sample_instant_warns(
-        self, qapp, tmp_path, source, ts1, tau, late
-    ):
-        """The fast solver samples the value from before the jump when t - tau falls
-        just below it. The script repeats that; the export must say so."""
+    def test_a_jump_delayed_onto_a_sample_instant(self, qapp, tmp_path, source, ts1, tau):
+        """t - tau rounds to either side of the jump; the sample is the value after it."""
         if source == "Ramp":
             blocks = [("s", "Ramp", {"slope": 1.0, "delay": 0.0})]
         else:
@@ -1653,40 +1608,53 @@ class TestDelayExport:
             exact = (q >= 0.3 - 1e-9).astype(float)
         else:
             exact = np.maximum(np.floor(q / ts1 + 1e-9) * ts1, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["z"]), exact, atol=1e-12)
         assert _max_diff(generated, reference) <= 1e-12
-        wrong = np.max(np.abs(np.ravel(reference["signals"]["z"]) - exact)) > 1e-6
-        # If this fails because the fast solver was fixed, drop the warning
-        # (PythonCodeGenerator._warn_delayed_jumps).
-        assert bool(wrong) == late
-        found = self._warnings(b, tmp_path)
-        assert len(found) == (1 if late else 0)
-        assert not late or "one sample period late" in found[0]
 
-    def test_a_jump_through_two_delays_warns(self, qapp, tmp_path):
-        """The second delay's spline runs across the first one's jump, in the fast
-        solver as in the script."""
-        step = ("Step", {"value": 1.0, "delay": 0.6, "type": "up"})
-        b = self._two_delays(step, 0.07, 0.1, 2.0, 0.05)
-        generated, reference = _export_and_reference(b, tmp_path)
-        exact = np.maximum(np.ravel(generated["t"]) - 0.77, 0.0)
-        assert np.max(np.abs(np.ravel(reference["signals"]["x"]) - exact)) > 1e-3
+    @pytest.mark.parametrize("solver", ["RK45", "LSODA"])
+    @pytest.mark.parametrize(
+        "source, tau1, tau2",
+        [
+            (("Step", {"value": 1.0, "delay": 0.6, "type": "up"}), 0.07, 0.1),
+            (("Constant", {"value": 1.0}), 0.1, 0.3),
+        ],
+        ids=["step", "start"],
+    )
+    def test_a_jump_through_two_delays(self, qapp, tmp_path, solver, source, tau1, tau2):
+        """The second delay's spline must not run across the first one's jump."""
+        b = self._two_delays(source, tau1, tau2, 2.0, 0.05)
+        generated, reference = _export_and_reference(b, tmp_path, solver=solver)
+        edge = source[1].get("delay", 0.0) + tau1 + tau2
+        exact = np.maximum(np.ravel(generated["t"]) - edge, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["x"]), exact, atol=1e-9)
         assert _max_diff(generated, reference) <= 1e-9
-        found = self._warnings(b, tmp_path)
-        assert len(found) == 1 and "smooth curve" in found[0]
-        # No jump, or a continuous state in between: nothing to report.
-        sine = ("Sine", {"amplitude": 1.0, "omega": 2.0, "init_angle": 0.0})
-        assert not self._warnings(self._two_delays(sine, 0.07, 0.1, 2.0, 0.05), tmp_path)
-        lag = [("p", "TranFn", {"numerator": [1.0], "denominator": [1.0, 1.0]})]
-        assert not self._warnings(self._two_delays(step, 0.07, 0.1, 2.0, 0.05, lag), tmp_path)
 
-    def test_a_long_loop_through_a_short_delay_is_examined_quickly(self, qapp, tmp_path):
-        """Every sample recirculates through the delay; the search is bounded."""
+    @pytest.mark.parametrize("above", [0.9e-9, 0.995e-9, 1.05e-9, 3e-9])
+    def test_a_step_edge_next_to_a_multiple_of_the_delay(self, qapp, tmp_path, above):
+        """The two stops are one instant up to 1e-9 of the run. The history read behind
+        such a pair used to be refused as not integrated yet."""
+        edge = 0.6 + 2.0 * above
+        step = ("Step", {"value": 1.0, "delay": edge, "type": "up"})
+        b = self._two_delays(step, 0.3, 0.2, 2.0, 0.05)
+        generated, reference = _export_and_reference(b, tmp_path)
+        exact = np.maximum(np.ravel(generated["t"]) - edge - 0.5, 0.0)
+        np.testing.assert_allclose(np.ravel(generated["x"]), exact, atol=1e-8)
+        assert _max_diff(generated, reference) <= 1e-8
+
+    def test_a_loop_of_jumps_stops_adding_breakpoints(self, qapp, tmp_path, monkeypatch):
+        """Every sample recirculates through the delay, so the jumps multiply."""
+        import runpy
+
+        from diablos.core import cli
+        from diablos.core.export import python_codegen
+
+        monkeypatch.setattr(python_codegen, "MAX_ARRIVALS", 50)
         b = _wire(
             [
                 ("r", "Ramp", {"slope": 1.0, "delay": 0.0}),
-                ("z", "ZeroOrderHold", {"sampling_time": 0.01}),
+                ("z", "ZeroOrderHold", {"sampling_time": 0.1}),
                 ("e", "Sum", {"sign": "++"}, 2, 1),
-                ("d", "TransportDelay", {"delay_time": 0.0137}),
+                ("d", "TransportDelay", {"delay_time": 0.137}),
                 ("g", "Gain", {"gain": 0.5}),
                 ("sc", "Scope", {"labels": "y"}, 1, 0),
             ],
@@ -1698,12 +1666,17 @@ class TestDelayExport:
                 ("d", "g", 0),
                 ("d", "sc", 0),
             ],
-            200.0,
+            5.0,
         )
-        assert any("smooth curve" in w for w in self._warnings(b, tmp_path))
+        path, script = str(tmp_path / "loop.diablos"), str(tmp_path / "loop.py")
+        b.save(path)
+        cli.export_python(path, out_path=script)
+        module = runpy.run_path(script)
+        module["simulate"]()
+        assert module["_HISTORY"]["arrivals"] == 50
 
-    def test_vector_through_a_delay_keeps_the_scope_width(self, qapp, tmp_path):
-        """The delay's initial value is a scalar; both Scopes keep that width."""
+    def test_vector_through_a_delay(self, qapp, tmp_path):
+        """The delay's initial value is a scalar and holds for both channels."""
         b = _wire(
             [
                 ("c", "Constant", {"value": [1.0, 2.0]}),
@@ -1714,9 +1687,21 @@ class TestDelayExport:
             sim_time=1.0,
         )
         generated, reference = _export_and_reference(b, tmp_path)
-        t = np.ravel(generated["t"])
-        np.testing.assert_allclose(np.ravel(generated["a"]), np.where(t > 0.3 + 1e-9, 1.0, 0.5))
+        arrived = np.ravel(generated["t"]) > 0.3 - 1e-9
+        np.testing.assert_allclose(np.ravel(generated["a"]), np.where(arrived, 1.0, 0.5))
+        np.testing.assert_allclose(np.ravel(generated["b"]), np.where(arrived, 2.0, 0.5))
         assert _max_diff(generated, reference) == 0.0
+
+    def test_vector_through_two_delays(self, qapp, tmp_path):
+        from tests.regression.test_compiled_transport_delay import (
+            vector_chain,
+            vector_chain_exact,
+        )
+
+        generated, reference = _export_and_reference(vector_chain(2.0, 0.05), tmp_path)
+        for label, exact in vector_chain_exact(np.ravel(generated["t"])).items():
+            np.testing.assert_allclose(np.ravel(generated[label]), exact, atol=1e-7, err_msg=label)
+        assert _max_diff(generated, reference) <= 1e-9
 
     def test_only_needs_numpy_and_scipy(self):
         blocks = [

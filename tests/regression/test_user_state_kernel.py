@@ -518,6 +518,54 @@ def test_behind_a_sampled_block(project):
         assert y[10 * k] == pytest.approx(x, abs=1e-7)
 
 
+def _digital_loop(project, plant_fn, direct_controller=True, **plant):
+    """1 -> Sum -> sampled (1.2 z - d)/(z - 1) -> plant, fed back to the Sum."""
+    num = [1.2, -1.0] if direct_controller else [0.2]
+    pi = {"numerator": num, "denominator": [1.0, -1.0], "sampling_time": 0.1}
+    return project(
+        [STEP_1, ("e", "Sum", {"sign": "+-"}), ("c", "DiscreteTranFn", pi), ("b", plant_fn, plant)]
+        + [SCOPE],
+        [("u", ("e", 0)), ("b", ("e", 1)), ("e", "c"), ("c", "b"), ("b", "s")],
+    )
+
+
+def _digital_loop_exact(tau, x0):
+    """Plant output at the sample instants: x[k+1] = a x[k] + (1 - a) u[k]."""
+    a, x, u, e_old = np.exp(-0.1 / tau), [x0], 0.0, 0.0
+    for _ in range(20):
+        e = 1.0 - x[-1]
+        u, e_old = u + 1.2 * e - e_old, e
+        x.append(a * x[-1] + (1.0 - a) * u)
+    return np.array(x)
+
+
+@pytest.mark.parametrize("fn", ["StrictLag", "LagExample"])
+def test_loop_with_a_sampled_feedthrough_controller(project, fn):
+    """The declaration breaks the loop. Execution init used to refuse it."""
+    if fn == "LagExample":
+        plant = {"tau": 0.5, "x0": 0.2, "gain": 1.0}
+    else:
+        plant = {"tau": 0.5, "x0": 0.2}
+    _, y = run(_digital_loop(project, fn, **plant))
+    assert np.max(np.abs(y[::10] - _digital_loop_exact(0.5, 0.2))) < 1e-7
+
+
+def test_loop_with_a_sampled_controller_on_the_interpreter(project):
+    """The same loop with execute()'s forward Euler: first order in dt."""
+    errors = []
+    for dt in (0.01, 0.005):
+        diagram = _digital_loop(project, "StrictLag", tau=0.5, x0=0.2)
+        _, y = run(diagram, "interpreter", dt=dt)
+        errors.append(np.max(np.abs(y[:: round(0.1 / dt)] - _digital_loop_exact(0.5, 0.2))))
+    assert errors[0] < 0.02 and errors[0] / errors[1] == pytest.approx(2.0, abs=0.2)
+
+
+def test_loop_with_a_sampled_controller_needs_the_declaration(project):
+    """A block that may read its input directly cannot break the loop."""
+    with pytest.raises(Exception, match="direct_feedthrough = False"):
+        run(_digital_loop(project, "Lag", tau=0.5, x0=0.2))
+
+
 def test_inside_a_masked_subsystem(project):
     """The initial state is a mask parameter, unresolved in the stored block."""
     from diablos.core.masks import set_mask

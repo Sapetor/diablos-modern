@@ -30,6 +30,8 @@ def _block(params=None, exec_params=None, step=0.01):
     """A stand-in with just the attributes the seam touches."""
 
     class _B:
+        effective_sample_time = 0.0
+
         def __init__(self):
             self.params = dict(params or {})
             if exec_params is not None:

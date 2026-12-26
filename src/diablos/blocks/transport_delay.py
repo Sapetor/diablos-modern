@@ -110,7 +110,7 @@ class TransportDelayBlock(DelayBufferBlock):
         # Output-only path (init / no input available): return the held output
         # without appending a spurious sample to the interpolation history.
         if kwargs.get("output_only") or 0 not in inputs:
-            if target_time < 0 or len(time_buffer) < 2:
+            if len(time_buffer) < 2:
                 return {0: np.atleast_1d(initial_value)}
             return {0: self._interpolate(time_buffer, value_buffer, target_time, initial_value)}
 
@@ -121,8 +121,7 @@ class TransportDelayBlock(DelayBufferBlock):
         time_buffer.append(float(time))
         value_buffer.append(current_input.copy())
 
-        # If target time is before simulation start, return initial value
-        if target_time < 0 or len(time_buffer) < 2:
+        if len(time_buffer) < 2:
             output = np.atleast_1d(initial_value)
         else:
             # Find interpolation points

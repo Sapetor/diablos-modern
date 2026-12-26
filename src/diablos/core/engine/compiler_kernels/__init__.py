@@ -72,6 +72,7 @@ class BuildContext:
             holder = dict(initial)
             holder.setdefault("frozen", False)
             holder.setdefault("event_driven", False)
+            holder.setdefault("block", self.b_name)
             registry[self.b_name] = holder
         return holder
 

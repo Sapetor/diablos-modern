@@ -1,7 +1,7 @@
 # DiaBloS Modern - Consolidated TODO
 
 > Single source of truth for all pending work items.
-> Last updated: 2026-12-25
+> Last updated: 2026-12-26
 
 ---
 
@@ -46,90 +46,53 @@ checkable (2026-10-02 pass noted per item).
   the engine reads the flattened blocks, where inherited rates are resolved;
   tests in `tests/regression/test_subsystem_inherited_rates.py`. Digital loops
   through a D = 0 block no longer gain a sample of delay (same file).
-  Open, needs a decision: one sampled block that feeds itself without a delay
-  (`z = r - k*z` through a ZOH) compiles, flat or nested, and gives
-  `z[k] = r[k] - k*z[k-1]`; the interpreter computes the same sequence but its
-  consumers receive it one sample later. Either align the interpreter or
-  refuse the loop, as is done for two or more sampled blocks.
-  Found 2026-12-25 and still open: (1) on the interpreter a clocked
-  NetworkChannel in a feedback loop with a ZOH delivers one sample late. The
-  channel is not a memory block, so the ZOH breaks the loop with its previous
-  sample, and that is what the channel queues.
-  With 0.1 s delay and period, `y[k+1] = 0.5 (1 - y[k])` comes out as
-  0, 0, .5, .5, .25, .25; the compiled path gives 0, .5, .25, .375. (2) The
-  handlers in `replay_handlers.py` read raw `block.params`, so a FieldProbe
-  whose `position` is a workspace variable fails in the replay, and the run is
-  done again on the interpreter. They should read `runtime_params(block)`.
-- [ ] **A sampled Integrator set to RK4 integrates at a quarter of the rate**
-  (found 2026-12-25). Both solvers call it once per sample with `dtime = Ts`
-  and it needs four calls per step, so a unit input reaches 0.3 at t = 1.2 with
-  Ts = 0.1. The exporter reproduces this and warns.
-- [ ] **Two crashes in exported scripts of sampled diagrams** (found
-  2026-12-25, both older than the delay export). (1) A run whose last sample
-  instant falls after the last output point (T = 1.05, dt = 0.1, or `--time
-  1.05`) stops with `'list' object has no attribute 'size'` when the diagram
-  has a continuous state. (2) A sampled FWD_EULER/BWD_EULER/TUSTIN Integrator
-  with a scalar `init_conds` and a vector input fails in `scope_traces`. The
-  app runs both. Both are fixed for diagrams with a TransportDelay or a sampled
-  RK4 Integrator (`PythonCodeGenerator._is_new_export`); the older scripts were
-  to stay byte-identical. Decide whether to change them, then drop that
-  property.
-- [ ] **A Scope shows only the first channel** of a sampled Integrator with a
-  vector input and a scalar `init_conds` (found 2026-12-25): the first recorded
-  sample has width 1 and fixes the width of the trace. The interpreter keeps
-  both channels but drops that first sample.
-- [ ] **A stateful user block in a loop with a feedthrough sampled controller is
-  refused** (found 2026-12-25): `memory_blocks.is_memory_block` does not know
-  `direct_feedthrough = False`, and treating the block as a memory block needs
-  an `execute()` that can report its output without its input. A ZeroOrderHold
-  in front of the controller makes the diagram run.
-- [ ] **Two transport delays in series distort the first one's own start**
-  (found 2026-12-25, in `compiled_delays`). The first delay jumps from
-  `initial_value` to its input at `t = tau`, and the second records its input as
-  one spline whose first node still holds the old value. `Constant 1` through
-  delays of 0.1 and 0.3 s is off by up to 1.4e-2 with LSODA at dt = 0.05. The
-  exported script repeats it, and the export warning covers jumps of Step and
-  sampled blocks only.
-- [ ] **An exported delay script can stop at a source edge next to a stop**
-  (found 2026-12-25): a Step or Ramp edge 0.99e-9 to 1e-9 of the run length after
-  a multiple of a delay raises "delay history read ..., not integrated yet". The
-  app runs it.
-- [ ] **A relay that drives its own input without a state in between** has no
-  consistent mode when the feedback is wider than its band. The fast solver keeps
-  the last mode it tried, or fails to converge; it gives no diagnostic
-  (found 2026-12-25).
+  Done 2026-12-26 (`tests/regression/test_sampled_loops_both_solvers.py`): one
+  sampled block that feeds itself without a delay gives `z[k] = r[k] - k*z[k-1]`
+  on both solvers (the interpreter used to hand its consumers the previous
+  sample); a clocked NetworkChannel in a loop with a ZOH no longer runs one
+  sample late on the interpreter; the replay handlers read resolved parameters,
+  so a FieldProbe with a workspace variable stays on the fast solver.
+  Still on the interpreter: FirstOrderHold and RateTransition.
+- [x] **A sampled Integrator set to RK4** (2026-12-26) takes one Euler step per
+  sample, which is what RK4 gives for an input held over the sample. It used to
+  advance by one period every four samples.
+- [x] **Two crashes in exported scripts of sampled diagrams** (2026-12-26): the
+  fixes made for delay diagrams now apply to every script.
+- [x] **Vector signals that start as a scalar** (2026-12-26): Scope, Export and
+  the exported script repeat the scalar over all channels and keep every sample
+  (`input_helpers.fit_channels`); so does the recorded history of a delay.
+- [x] **A stateful user block in a loop with a feedthrough sampled controller**
+  runs (2026-12-26) when it declares `direct_feedthrough = False`. The
+  interpreter reads its output from a trial `execute()`.
+- [x] **Jumps through transport delays** (2026-12-26): delayed Step edges,
+  samples and delay starts are breakpoints of the solve, and the delay reads the
+  value on the right side of the jump. This closes the cases of a jump that
+  arrives at a sample instant, a jump through two delays, the start of a delay
+  through a second one, a pulse shorter than the solver step, and the exported
+  script that stopped next to a source edge. The export warnings are gone. On
+  the interpreter a delay outputs its first input exactly at `t = tau`; before,
+  rounding decided. Tests: `TestDelayedJumps`, `TestDelayExport`. Limits: a jump
+  in the second derivative is not located (about 1e-7 at dt = 0.05), and after
+  20 000 arrivals no more breakpoints are added.
+- [x] **A relay that drives its own input without a state in between**
+  (2026-12-26): the fast solver logs a warning that names the block and marks the
+  event summary.
+- [x] **Signals that rest exactly on a corner** (2026-12-26): Saturation, Abs
+  and Deadband inputs that stay on a clip limit or on zero no longer trip the
+  zero-crossing guard. `Step -> Abs -> Integrator` gave 1.5083 instead of 1.5.
+- [ ] **`test_shows_once_then_noops` depends on test order** (found 2026-12-26,
+  `tests/modern_ui/test_main_window_first_run.py`): it fails when a custom shard
+  runs other window test classes before it, and passes in the default order. The
+  800 ms welcome timer of the window probably fires between its setup and its body.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:
   2.4e-9 in 7.4 s (was 1.8e-2 in 16 s on the interpreter). Tests:
   `tests/regression/test_compiled_transport_delay.py`. Still open:
   `VariableTransportDelay` (delay is a signal), the fixed-step Euler/RK4
-  settings (keep the interpreter), linearization through a delay (would need
-  a Pade approximation), and breakpoints at delayed source edges: only `k*tau`
-  and the edge itself are breakpoints, so a 10 ms pulse delayed by 3 s into an
-  Integrator is stepped over (found 2026-12-25; the exported script does the
-  same). Two compiled runs with a delay fail (found 2026-12-25): a Saturation
-  or Abs whose input stays exactly on its corner (Constant 0.5 into a limit of
-  0.5) trips the zero-crossing guard, which has no fallback with delays (the
-  exported script runs it); and a vector through two delays in series raises
-  "inhomogeneous shape" when the scalar initial value meets the vector (the
-  script fails too). Python export done 2026-12-25: same scheme, transcribed into the
+  settings (keep the interpreter), and linearization through a delay (would need
+  a Pade approximation). Python export done 2026-12-25: same scheme, transcribed into the
   script; `TestDelayExport` in `tests/unit/test_python_codegen.py`.
-- [ ] **Compiled TransportDelay mishandles two kinds of delayed jump** (found
-  2026-12-25; the interpreter is right in both, up to its time step for the
-  Integrator). (1) A jump that arrives at a sample instant can be sampled one
-  period late, because `t - tau` falls below the start of the segment holding
-  the new value: by rounding (Ramp -> ZOH 0.1 -> delay 0.1 -> ZOH 0.1 ->
-  Integrator, dt 0.05: x(2) = 1.68, exact 1.71), or always behind a Step edge,
-  where the solver restarts 1e-11 of the run after the edge (Step at 0.3 ->
-  delay 0.1 -> ZOH 0.1). (2) A jump through two delays falls inside a segment
-  of the second one, whose cubic spline runs across it (Step at 0.6 -> delay
-  0.07 -> delay 0.1 -> Integrator: 5.9e-3 at dt 0.05, 1.1e-3 at dt 0.01).
-  Likely fix: breakpoints at the delayed edges and sample instants, and a
-  right-continuous read for `make_sample_hook`. The exporter reproduces both
-  and warns; when the solver is fixed, change the script the same way and drop
-  `PythonCodeGenerator._warn_delayed_jumps` (its tests in `TestDelayExport`
-  then fail).
 - [x] **Compiled RateLimiter started at 0** (2026-10-10). The block latches
   its first input, `y(0) = u(0)`, unknown when `_alloc_rate_limiter` allocates
   the state. The kernel now exposes `seed_state` and
@@ -241,18 +204,12 @@ palette sideways shift, test isolation from the real QSettings store,
   export refuse. A sample or output point at the reset instant takes the value
   before it. Example: `examples/bouncing_ball.diablos`. Test:
   `tests/regression/test_integrator_reset.py`.
-- [ ] **Compiled `Step` ignores its `type`.** `build_step`
-  (`src/diablos/core/engine/compiler_kernels/sources.py`) runs `down`, `pulse`
-  and `constant` as an up step at `delay`; the interpreter honours them. Found
-  while testing pulse triggers for the state reset.
-- [ ] **Compiled `Hysteresis` with `upper == lower` does not chatter.** In
-  z' = -sign(z) the relay switches once at z = 0 and then stays in that mode:
-  z(3) = -2 from z(0) = -1, while the interpreter gives 0. The restart point is
-  already back on the old side of the threshold, so no further crossing exists
-  and the chattering guard never trips. Same result before the state-reset work.
-  Deriving the mode again after such a switch (`_follow_jump` in
-  `src/diablos/core/engine/compiler_kernels/nonlinear.py` skips it) needs a rule
-  for a restart value that is on the old side only by rounding.
+- [x] **Compiled `Step` ignores its `type`** (fixed in 1.3.0).
+- [x] **Compiled `Hysteresis` with `upper == lower` slides** (fixed in 1.3.0,
+  test `test_a_relay_without_a_band_slides` added 2026-12-26). In z' = -sign(z)
+  the chattering guard trips and z stays within 3e-11 of 0. Limitation: when the
+  drift over 1e-11 of the run is below 4 ulp of a nonzero threshold, the relay
+  keeps its mode; the error is then about 1e-4 of the threshold.
 - [x] **pyqtgraph teardown segfault** in the Linearize & Analyze window
   (2026-10-10). `LinearizationResultWindow` now deletes itself on close and
   tears its plots down first in `closeEvent` (`PlotWidget.close()` takes the

@@ -143,7 +143,7 @@ class TestDiscreteHandlers:
 
     def test_hysteresis_latches_in_exec_params(self):
         h = rh.REPLAY_HANDLERS["Hysteresis"]
-        blk = _block(params={"upper": 1.0, "lower": -1.0, "high": 5.0, "low": -5.0}, exec_params={})
+        blk = _block(exec_params={"upper": 1.0, "lower": -1.0, "high": 5.0, "low": -5.0})
         assert h(_step(), blk, {0: 0.0}) == -5.0
         assert h(_step(), blk, {0: 2.0}) == 5.0
         assert h(_step(), blk, {0: 0.0}) == 5.0  # holds
@@ -247,8 +247,30 @@ class TestRecorders:
             rec(run, blk, {0: np.array([9.0])}, 1, 0.1)
             rec(run, blk, {0: np.array([1.0, 2.0, 3.0])}, 2, 0.2)
         vec = blk.exec_params["vector"]
-        assert np.array_equal(vec[1], [9.0, 0.0]) and np.array_equal(vec[2], [1.0, 2.0])
+        # A scalar holds for every channel; three values do not fit in two.
+        assert np.array_equal(vec, [[1.0, 2.0], [9.0, 9.0], [1.0, 2.0]])
         assert sum("width changed" in r.message for r in caplog.records) == 1
+
+    def test_scope_scalar_start_fills_the_channels_of_its_port(self, caplog):
+        """A delay's scalar initial value before a vector: port 0 has two channels."""
+        run = rh.ReplayRun(num_steps=3)
+        blk = _block("s", fn="Scope", exec_params={"labels": "a, b, c"}, in_ports=2)
+        rec = rh.RECORDERS["Scope"]
+        with caplog.at_level("WARNING", logger="diablos.core.engine.replay_handlers"):
+            rec(run, blk, {0: 0.5, 1: 7.0}, 0, 0.0)
+            rec(run, blk, {0: np.array([1.0, 2.0]), 1: 8.0}, 1, 0.1)
+            rec(run, blk, {0: np.array([3.0, 4.0]), 1: 9.0}, 2, 0.2)
+        expected = [[0.5, 0.5, 7.0], [1.0, 2.0, 8.0], [3.0, 4.0, 9.0]]
+        assert np.array_equal(blk.exec_params["vector"], expected)
+        assert blk.exec_params["vec_dim"] == 3
+        assert blk.exec_params["vec_labels"] == ["a", "b", "c"]
+        assert not caplog.records
+
+    def test_parameters_come_from_the_resolved_copy(self):
+        """params may hold a workspace variable's name, exec_params its value."""
+        blk = _block("p", fn="FieldProbe", params={"position": "p0"}, exec_params={"position": 0.5})
+        out = rh.REPLAY_HANDLERS["Fieldprobe"](_step(), blk, {0: np.array([0.0, 1.0, 2.0])})
+        assert out == 1.0
 
     def test_scope_default_labels_and_missing_exec_params(self):
         run = rh.ReplayRun(num_steps=1)
@@ -259,7 +281,7 @@ class TestRecorders:
     def test_field_scopes_record_and_finalize(self):
         run = rh.ReplayRun(num_steps=4)
         fs = _block("f", fn="FieldScope", exec_params={})
-        fs2 = _block("g", fn="FieldScope2D", params={"sample_interval": 2}, exec_params={})
+        fs2 = _block("g", fn="FieldScope2D", exec_params={"sample_interval": 2})
         for i in range(4):
             rh.RECORDERS["Fieldscope"](run, fs, {0: np.array([i, i])}, i, i * 0.1)
             rh.RECORDERS["Fieldscope2D"](run, fs2, {0: np.full((2, 2), i)}, i, i * 0.1)

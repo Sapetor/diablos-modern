@@ -261,6 +261,7 @@ class EventSolveResult:
         "mode_history",
         "events_off_at",
         "n_sample_hits",
+        "contradictory_relays",
     )
 
     def __init__(self):
@@ -285,6 +286,23 @@ class EventSolveResult:
         self.events_off_at: Optional[float] = None
         # Sample instants processed through ``on_breakpoint`` (t0 included).
         self.n_sample_hits = 0
+        # Relays without a consistent mode -> the first instant of it.
+        self.contradictory_relays: Dict[str, float] = {}
+
+    def report_contradiction(self, t: float, blocks: List[str]) -> None:
+        """Record and log relays that found no consistent mode at ``t``."""
+        new = [name for name in blocks if name not in self.contradictory_relays]
+        for name in new:
+            self.contradictory_relays[name] = float(t)
+        if new:
+            logger.warning(
+                "Relay %s drives its own input without a state in between, and at t=%.6g s "
+                "neither of its outputs agrees with the input it causes. The run continues with "
+                "one of them, and the result depends on which. Put a state or a delay in the "
+                "loop, or make the relay's band wider than the feedback.",
+                ", ".join(new),
+                t,
+            )
 
     def summary(self) -> Dict[str, Any]:
         """Compact dict for the run diagnostics / log line."""
@@ -295,6 +313,7 @@ class EventSolveResult:
             "guard_tripped": bool(self.guard_tripped),
             "guard_reason": self.guard_reason,
             "n_sample_hits": int(self.n_sample_hits),
+            "contradictory_relays": dict(self.contradictory_relays),
             # Keep the log bounded: the first few instants are what a user
             # needs to see; the count above says how many there were in total.
             "first_events": [(float(t), list(labels)) for t, labels in self.event_log[:10]],
@@ -303,13 +322,18 @@ class EventSolveResult:
 
 def _make_event_callable(spec: EventSpec, cache: _SignalCache):
     """Wrap an EventSpec as the ``event(t, y) -> float`` scipy expects."""
+    # A signal can rest on zero: an integrator output about to be reset, the
+    # input of an Abs before a Step, of a Saturation held at its limit. scipy
+    # counts a step from zero to zero as a crossing, so the event would fire
+    # again and again at the start of the segment. Zero therefore belongs to
+    # the "not positive" side. Not so for a relay, which switches on reaching
+    # its threshold, and for a time edge, which nothing rests on.
+    zero_is_below = spec.state_reset or (spec.on_event is None and not spec.monotonic)
 
     def _event(t, y, _spec=spec, _cache=cache):
         try:
             value = float(_spec.func(t, y, _cache.signals(t, y)))
-            if _spec.state_reset and value == 0.0:
-                # Zero belongs to the "not positive" level. scipy would count
-                # a segment that starts at zero as crossing both ways.
+            if value == 0.0 and zero_is_below:
                 return -np.finfo(float).tiny
             return value
         except Exception as e:  # noqa: BLE001 - an event must never break a solve
@@ -338,11 +362,14 @@ def _includes(specs, spec: EventSpec) -> bool:
 class _Latches:
     """The frozen latches of one run, re-derived where the signals jump."""
 
-    def __init__(self, specs: List[EventSpec], cache: "_SignalCache", mode_states=None):
+    def __init__(
+        self, specs: List[EventSpec], cache: "_SignalCache", mode_states=None, on_contradiction=None
+    ):
         # Execution order, so a latch that feeds another one settles first.
         self._specs = [spec for spec in specs or () if spec.on_jump is not None]
         self._cache = cache
         self._mode_states = mode_states
+        self._on_contradiction = on_contradiction
 
     def settle(self, t: float, y, switched=(), base=None) -> List[EventSpec]:
         """Settle the latches at ``(t, y)``; return the specs whose mode changed.
@@ -363,7 +390,15 @@ class _Latches:
 
         hooks = [hook(i, spec) for i, spec in enumerate(self._specs)]
         try:
-            settle_latches(self._cache.fresh_signals, hooks, self._mode_states, t, y, base)
+            settle_latches(
+                self._cache.fresh_signals,
+                hooks,
+                self._mode_states,
+                t,
+                y,
+                base,
+                self._on_contradiction,
+            )
         except Exception:  # noqa: BLE001 - a latch update must not abort the run
             logger.debug("Latches could not be updated at t=%s", t, exc_info=True)
         self._cache.invalidate()
@@ -644,7 +679,9 @@ def latch_modes(mode_states) -> List[Any]:
     return [h.get("mode") for h in mode_states or () if h.get("kind") != "sampled"]
 
 
-def settle_latches(signals_at, hooks, mode_states, t: float, y, base=None) -> Dict[str, Any]:
+def settle_latches(
+    signals_at, hooks, mode_states, t: float, y, base=None, on_contradiction=None
+) -> Dict[str, Any]:
     """Bring every latch in line with its input at ``(t, y)``; return the signals.
 
     For an instant at which signals jump.  Each latch restarts from ``base``,
@@ -655,9 +692,9 @@ def settle_latches(signals_at, hooks, mode_states, t: float, y, base=None) -> Di
     and must not remember a switch that only that mix caused.
 
     Latches can feed each other, so the diagram is evaluated again until no
-    mode changes, at most once per latch and once more.  Relays that drive each
-    other without any delay may have no consistent modes; they keep the last
-    ones tried.
+    mode changes, at most once per latch and once more.  Relays that drive
+    themselves or each other without any delay may have no consistent modes;
+    they keep the last ones tried, and ``on_contradiction`` is told.
 
     Args:
         signals_at: ``(t, y) -> signals``, a fresh evaluation at every call.
@@ -665,6 +702,8 @@ def settle_latches(signals_at, hooks, mode_states, t: float, y, base=None) -> Di
         mode_states: All mode holders; the sampled ones are not touched.
         base: Modes to start from, as :func:`latch_modes` returns them.
             Defaults to the present ones.
+        on_contradiction: ``(t, block names) -> None``, called when the last
+            evaluation still moved the latches of these blocks.
     """
     latches = [h for h in mode_states or () if h.get("kind") != "sampled"]
     base = latch_modes(latches) if base is None else base
@@ -690,6 +729,10 @@ def settle_latches(signals_at, hooks, mode_states, t: float, y, base=None) -> Di
                 hook(t, y, signals)
             if [holder["mode"] for holder, _mode in driven] == before:
                 break
+        else:
+            if on_contradiction is not None:
+                moved = [h for (h, _mode), was in zip(driven, before) if h["mode"] != was]
+                on_contradiction(t, [str(h.get("block", "?")) for h in moved])
     finally:
         for holder, frozen in zip(latches, flags):
             holder["frozen"] = frozen
@@ -813,10 +856,11 @@ def solve_with_events(
             False to say nothing was due at ``t`` (a breakpoint that only
             bounds a transport delay's segments); ``n_sample_hits`` counts
             the rest.
-        on_segment_end: ``(sol) -> None`` after each successful segment and
+        on_segment_end: ``(sol) -> times`` after each successful segment and
             before the updates at its end (transport-delay history,
             ``diablos.core.engine.compiled_delays``); ``sol`` carries dense output
-            (requested only when this hook is given).
+            (requested only when this hook is given). The returned times become
+            further breakpoints.
 
     Returns:
         EventSolveResult
@@ -856,8 +900,8 @@ def solve_with_events(
         result.n_sample_hits += 1
         cache.invalidate()
         _reset_latches(mode_states)
-    _seed_modes(specs, cache, t0, y0, mode_states)
-    latches = _Latches(specs, cache, mode_states)
+    _seed_modes(specs, cache, t0, y0, mode_states, result.report_contradiction)
+    latches = _Latches(specs, cache, mode_states, result.report_contradiction)
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     event_callables = [_make_event_callable(spec, cache) for spec in specs]
     reset_specs = [spec for spec in specs if spec.state_reset]
@@ -907,6 +951,19 @@ def solve_with_events(
         cache.invalidate()
         return t_up > t
 
+    def finish_segment(sol, t_end):
+        """Hand the segment to ``on_segment_end`` and add the breakpoints it returns.
+
+        Comes after the last look at the signals before ``t_end``: from here on
+        a transport delay reads what is behind a jump there.
+        """
+        nonlocal bps
+        if on_segment_end is None:
+            return
+        for t in on_segment_end(sol) or ():
+            bps = _with_breakpoint(bps, t, t_end, tf, t_eval, min_separation)
+        cache.invalidate()
+
     loop = _SegmentLoop(idx=0, t_start=t0, y_start=y0.copy())
     bp_i = 0
     while True:
@@ -947,8 +1004,6 @@ def solve_with_events(
         if not sol.success:
             result.success = False
             break
-        if on_segment_end is not None:
-            on_segment_end(sol)
         if sol.status != 1:
             if at_breakpoint:
                 # Sample instant: same t, same y, discrete updates in between.
@@ -958,6 +1013,7 @@ def solve_with_events(
                     before = resets.unreported(
                         resets.levels(loop.t_start, loop.y_start), resets.levels(seg_end, y_end)
                     )
+                finish_segment(sol, seg_end)
                 y_end = take_sample(seg_end, seg_end, y_end, before)
                 bp_i += 1
                 loop.t_start, loop.y_start = seg_end, y_end
@@ -980,6 +1036,7 @@ def solve_with_events(
             back = max(t_event - nudge, min(loop.t_start, t_event))
             t_after = _nudged(t_event, nudge)
             before = resets.levels(back, flow(back))
+            finish_segment(sol, t_event)
             # Latches first, along the flow before the reset: they pass their
             # output on within the instant, as on the interpreter.
             switched = [s for s in fired if not s.state_reset]
@@ -1019,6 +1076,7 @@ def solve_with_events(
             fired = switched + [s for s in flipped if not _includes(switched, s)] + due
             fired += [s for s in flipped_by_reset if not _includes(fired, s)]
         else:
+            finish_segment(sol, t_event)
             _apply_discrete_updates(fired, t_event, y_event, cache)
         _record_event(result, mode_states, t_event, fired)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
@@ -1087,6 +1145,23 @@ def solve_with_events(
     return result
 
 
+def _with_breakpoint(bps, t: float, t_now: float, tf: float, t_eval, tol: float):
+    """``bps`` with ``t`` added, on the output grid point within ``tol`` if there is one.
+
+    Unchanged when ``t`` is not inside ``(t_now, tf]`` or already there.
+    """
+    if t <= t_now + tol or t > tf + tol:
+        return bps
+    j = int(np.searchsorted(t_eval, t - tol))
+    if j < t_eval.size and t_eval[j] <= t + tol:
+        t = float(t_eval[j])
+    t = min(t, tf)
+    j = int(np.searchsorted(bps, t - tol))
+    if j < bps.size and bps[j] <= t + tol:
+        return bps
+    return np.insert(bps, j, t)
+
+
 def _step_cap(max_step, specs: List[EventSpec]) -> float:
     """Solver step cap: ``max_step`` when some event is non-monotonic, else unbounded.
 
@@ -1109,7 +1184,12 @@ def _reset_latches(mode_states) -> None:
 
 
 def _seed_modes(
-    specs: List[EventSpec], cache: _SignalCache, t0: float, y0: np.ndarray, mode_states=()
+    specs: List[EventSpec],
+    cache: _SignalCache,
+    t0: float,
+    y0: np.ndarray,
+    mode_states=(),
+    on_contradiction=None,
 ) -> None:
     """Run every ``on_start`` hook at ``(t0, y0)`` and drop the cached signals.
 
@@ -1122,7 +1202,9 @@ def _seed_modes(
     if not hooks:
         return
     try:
-        settle_latches(cache.fresh_signals, hooks, mode_states, t0, y0)
+        settle_latches(
+            cache.fresh_signals, hooks, mode_states, t0, y0, on_contradiction=on_contradiction
+        )
     except Exception:  # noqa: BLE001 - seeding is best-effort
         logger.debug("Event mode seeding failed at t0", exc_info=True)
     cache.invalidate()
@@ -1491,8 +1573,8 @@ def solve_fixed_step_with_breakpoints(
     on_breakpoint(t0, y0.copy())
     result.n_sample_hits += 1
     _reset_latches(mode_states)
-    _seed_modes(specs, cache, t0, y0, mode_states)
-    latches = _Latches(specs, cache, mode_states)
+    _seed_modes(specs, cache, t0, y0, mode_states, result.report_contradiction)
+    latches = _Latches(specs, cache, mode_states, result.report_contradiction)
     result.mode_history.append((t0, _snapshot_modes(mode_states)))
     idx = 0
     if t_eval.size and t_eval[0] <= t0:

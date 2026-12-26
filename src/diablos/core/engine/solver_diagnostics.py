@@ -381,8 +381,10 @@ def format_diagnostics_for_log(diagnostics: Dict[str, Any]) -> str:
     nfev_text = "n/a" if nfev is None else str(nfev)
     zc = diagnostics.get("zero_crossing") or {}
     if zc.get("enabled"):
-        zc_text = "events={}{} ".format(
-            zc.get("n_events", 0), " (guard tripped)" if zc.get("guard_tripped") else ""
+        zc_text = "events={}{}{} ".format(
+            zc.get("n_events", 0),
+            " (guard tripped)" if zc.get("guard_tripped") else "",
+            " (contradictory relay)" if zc.get("contradictory_relays") else "",
         )
     else:
         zc_text = ""

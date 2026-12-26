@@ -463,27 +463,14 @@ DiscreteStateSpace, and TranFn / StateSpace / PID / Integrator / Deriv given a
 `sampling_time` (or inheriting one). The script runs them as the fast solver
 does: integration stops exactly at every sample instant, the blocks' difference
 equations update there (feeders first), and their outputs hold in between.
-A sampled Integrator set to `RK4` takes one of its four stages per sample, in
-the app and in the script, so it advances by one sample time every four samples;
-the export gives a warning. Pick `FWD_EULER` or `TUSTIN` to integrate over
-elapsed time.
+A sampled Integrator set to `RK4` holds its input over the sample time, so it
+takes the same step as `FWD_EULER`.
 
 A constant `TransportDelay` exports too when the solver is adaptive: the script
-stops at every multiple of the delay and reads the recorded history of the
-input, as the fast solver does. The recorded history is split where a
+stops at every multiple of the delay, and where a jump of the input leaves the
+delay, and reads the recorded history of the input, as the fast solver does. The recorded history is split where a
 Saturation or Abs has a corner, also when its input jumps across the corner, so
 a saturated actuator with dead time keeps the solver's accuracy.
-
-The fast solver gets two kinds of delayed jump wrong. The script repeats its
-result and the export gives a warning. Compare with the fast solver turned off:
-
-- a Step edge or a sampled value whose delayed copy arrives exactly at a sample
-  instant of another sampled block (a delay of 0.1 s between two ZeroOrderHold
-  blocks at 0.1 s, say) can be sampled one period late;
-- a jump that passes through two delays in series distorts the second delay's
-  output around the jump, by less with a smaller time step. This does not happen
-  when the jump crosses a limit of a Saturation, or the zero of an Abs, between
-  the two delays.
 
 The menu command shows the warnings in a dialog after it writes the file; the
 `export-python` command logs them.
@@ -491,8 +478,8 @@ The menu command shows the warnings in a dialog after it writes the file; the
 A loop of sampled blocks with no continuous state in it exports when one of them
 is strictly proper (a discrete transfer function with a delay, a sampled
 Integrator). One sampled block without a delay that feeds itself, such as a
-ZeroOrderHold round a Gain, exports with a warning: the fast solver and the
-script both read the block's output from one sample earlier.
+ZeroOrderHold round a Gain, exports with a warning: the block reads its own
+output from one sample earlier, in the app and in the script.
 
 Subsystems are flattened first, so a diagram built from these blocks inside
 subsystems still exports.

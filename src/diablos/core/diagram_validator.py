@@ -7,7 +7,12 @@ from collections import defaultdict, deque
 from typing import Any, Dict, List, Set, Tuple
 from enum import Enum
 
-from diablos.core.engine.memory_blocks import OUTPUT_ONLY_SAFE_BLOCK_FNS, is_memory_block
+from diablos.core.engine.memory_blocks import (
+    OUTPUT_ONLY_SAFE_BLOCK_FNS,
+    has_state_output,
+    is_memory_block,
+    is_state_output_channel,
+)
 from diablos.core.i18n import tr
 
 logger = logging.getLogger(__name__)
@@ -663,7 +668,11 @@ def detect_algebraic_loops(blocks_list, line_list) -> Tuple[bool, List[str]]:
         breaks_loop = False
         if dst_block.b_type == 1:
             breaks_loop = True
-        elif is_memory_block(dst_block):
+        elif (
+            is_memory_block(dst_block)
+            or is_state_output_channel(dst_block)
+            or has_state_output(dst_block)
+        ):
             breaks_loop = True
         elif dst_block.block_fn == "Subsystem" and _subsystem_contains_memory(dst_block):
             breaks_loop = True

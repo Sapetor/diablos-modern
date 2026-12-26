@@ -35,6 +35,7 @@ from typing import Any
 import numpy as np
 
 from diablos.core.engine.block_params import runtime_params
+from diablos.core.engine.user_states import is_strictly_proper_user_block
 
 
 # ---------------------------------------------------------------------------
@@ -126,3 +127,36 @@ def is_memory_block(block: Any) -> bool:
     if is_zero_D_statespace(block):
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Blocks without an output-only mode
+# ---------------------------------------------------------------------------
+
+
+def is_state_output_channel(block: Any) -> bool:
+    """True for a clocked NetworkChannel whose packets all take a positive time.
+
+    What it delivers at an instant was sent at an earlier one. Its ``execute()``
+    draws a random number and queues a packet at every sample, so the engine
+    reads the output from a trial execution (``SimulationEngine._state_output``).
+    """
+    from diablos.core.engine.compiler_kernels.discrete import is_sampled_block, is_strictly_proper
+
+    if getattr(block, "block_fn", "") != "NetworkChannel":
+        return False
+    try:
+        return is_sampled_block(block) and is_strictly_proper(block)
+    except (TypeError, ValueError):
+        return False
+
+
+def has_state_output(block: Any) -> bool:
+    """True for a user block with declared states and ``direct_feedthrough = False``.
+
+    False when its declaration is broken; the compiler reports that.
+    """
+    try:
+        return is_strictly_proper_user_block(block)
+    except ValueError:
+        return False

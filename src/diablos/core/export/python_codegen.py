@@ -67,7 +67,6 @@ import logging
 import math
 import os
 import re
-from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -75,8 +74,15 @@ from scipy import signal as _scipy_signal
 
 from diablos.blocks.integrator import has_reset, resolve_method
 from diablos.core.engine.block_names import canonical_fn
-from diablos.core.engine.compiled_delays import DELAY_FNS, NODES_PER_DT
-from diablos.core.engine.compiled_runner import resolve_solver_method, sample_schedule
+from diablos.core.engine.compiled_delays import (
+    CORNER_TOL,
+    DELAY_FNS,
+    JUMP_TOL,
+    MAX_ARRIVALS,
+    MIN_NODE_GAP,
+    NODES_PER_DT,
+)
+from diablos.core.engine.compiled_runner import resolve_solver_method
 from diablos.core.engine.compiled_loops import order_units
 from diablos.core.engine.compiler_kernels.discrete import DISCRETE_FNS, RATED_FNS
 from diablos.core.engine.sample_times import (
@@ -85,13 +91,8 @@ from diablos.core.engine.sample_times import (
     propagate_sample_times,
 )
 from diablos.core.engine.topo import cyclic_components, kahn_topological_order
-from diablos.core.engine.zero_crossing import RESTART_NUDGE_FRACTION
 
 logger = logging.getLogger(__name__)
-
-#: Delayed jumps examined per export (``_warn_delayed_jumps``): bounds a loop
-#: through a short delay in a long run.
-_MAX_JUMPS = 20000
 
 __all__ = [
     "CodegenError",
@@ -193,7 +194,7 @@ SUPPORTED_BLOCK_NAMES = (
 )
 
 #: Integrator methods a sampled Integrator can be exported with: one call per
-#: sample instant. RK4 takes one of its four stages on each call.
+#: sample instant. Over a held input RK4 is one Euler step (_integrator_method).
 _SAMPLED_INTEGRATOR_METHODS = ("FWD_EULER", "BWD_EULER", "TUSTIN", "SOLVE_IVP", "RK4")
 
 _FIXED_STEP_METHODS = ("Euler", "RK4")
@@ -608,7 +609,6 @@ class PythonCodeGenerator:
         self._check_supported()
         self._allocate_states()
         self._prepare_sampled()
-        self._warn_delayed_jumps()
         order = self._execution_order()
         body = self._emit_evaluate(order)
         # Before _assemble: the update functions register their constants.
@@ -761,8 +761,9 @@ class PythonCodeGenerator:
 
     @staticmethod
     def _integrator_method(blk: _Block) -> str:
-        """The Integrator's own method, legacy "RK45" spelling resolved to RK4."""
-        return resolve_method(blk.params.get("method", "SOLVE_IVP"))
+        """How a sampled Integrator advances over its period (``Integrator.execute``)."""
+        method = resolve_method(blk.params.get("method", "SOLVE_IVP"))
+        return "FWD_EULER" if method == "RK4" else method
 
     def _delay_refusal(self, blk: _Block) -> str:
         """Why a TransportDelay cannot be exported ("" when it can).
@@ -861,8 +862,6 @@ class PythonCodeGenerator:
             elif fn == "Integrator":
                 mem = np.atleast_1d(np.array(params.get("init_conds", 0.0), dtype=float))
                 extra = '"prev": np.zeros({})'.format(mem.size)
-                if self._integrator_method(blk) == "RK4":
-                    extra = '"aux": None, "stage": 0, "K": [0.0, 0.0, 0.0, 0.0]'
                 self._dstate_init[blk.name] = '{{"mem": {m}, "out": {m}, {extra}}}'.format(
                     m=_array_literal(mem.ravel()), extra=extra
                 )
@@ -983,138 +982,11 @@ class PythonCodeGenerator:
                 deps -= {b.name for b in ready}
         return ordered
 
-    def _reads_directly(self, name: str) -> set:
-        """Delays and sampled blocks fed by ``name`` through algebraic blocks only."""
-        found, seen, stack = set(), set(), [name]
-        while stack:
-            src = stack.pop()
-            for dst, ports in self._input_map.items():
-                if dst in seen or all(feeder != src for feeder, _port in ports.values()):
-                    continue
-                seen.add(dst)
-                blk = self._by_name[dst]
-                if blk.is_delay or blk.sampled:
-                    found.add(dst)
-                elif not self._is_d0_state(blk):
-                    stack.append(dst)
-        return found
-
-    def _warn_delayed_jumps(self) -> None:
-        """Warn where the compiled run, which the script repeats, mishandles a jump.
-
-        A jump (a Step edge, a new sample) leaves a delay ``tau`` later. Two
-        readers of it are wrong in ``compiled_delays``, checked here for the
-        exported run length and time step:
-
-        * a sampled block due at that instant reads the value from before the
-          jump when ``t - tau`` falls below the start of the recorded segment,
-          by rounding or by the solver's restart nudge;
-        * a second delay records its input as one spline per segment, which runs
-          across the jump unless a segment starts on it.
-        """
-        if not self._delays:
-            return
-        grid = np.arange(0.0, self.sim_time + self.sim_dt, self.sim_dt)
-        grid = grid[grid <= self.sim_time + 1e-12]
-        span = abs(self.sim_time) or 1.0
-        tol, nudge = 1e-9 * span, RESTART_NUDGE_FRACTION * span
-
-        def instants(periods):
-            holders = [{"ts": period} for period in periods]
-            return sample_schedule(holders, (0.0, self.sim_time), grid)
-
-        def nearest(times, t):
-            """The entry of sorted ``times`` within ``tol`` of ``t``, or None."""
-            j = int(np.searchsorted(times, t - tol))
-            return float(times[j]) if j < len(times) and times[j] <= t + tol else None
-
-        taus = {b.name: float(b.params.get("delay_time", 0.1)) for b in self._delays}
-        due = {b.name: instants([b.rate]) for b in self._sampled}
-        edge = {}
-        for blk in self._blocks:
-            if blk.fn == "Step" and blk.params.get("type") == "constant":
-                continue
-            if blk.fn in ("Step", "Ramp") and self._is_finite(blk.params.get("delay", 0.0)):
-                edge[blk.name] = float(blk.params.get("delay", 0.0))
-        edges = sorted(edge.values())
-        stops = np.sort(
-            np.concatenate([instants([b.rate for b in self._sampled] + list(taus.values())), edges])
-        )
-        reads = {name: self._reads_directly(name) for name in taus}
-        pending = deque()  # (delay, instant its input jumps)
-        for blk in self._blocks:
-            if blk.fn == "Step" and blk.name in edge:
-                times = [edge[blk.name]]
-            elif blk.sampled:
-                times = due[blk.name]
-            else:
-                continue
-            for name in self._reads_directly(blk.name) & set(taus):
-                pending.extend((name, float(t)) for t in times if tol < t)
-        late, smeared, seen = set(), set(), set()
-        while pending and len(seen) < _MAX_JUMPS:
-            name, jump = pending.popleft()
-            arrives = jump + taus[name]
-            key = (name, round(jump / tol))
-            if key in seen or arrives > self.sim_time + tol:
-                continue
-            seen.add(key)
-            # The recorded segment that holds the new value starts here.
-            start = jump if nearest(edges, jump) is None else jump + nudge
-            for reader in reads[name]:
-                to_delay = reader in taus
-                stop = nearest(stops if to_delay else due[reader], arrives)
-                if to_delay:
-                    pending.append((reader, arrives))
-                    if stop is None or stop - taus[name] < start:
-                        smeared.add((name, reader))
-                elif stop is not None and stop - taus[name] < start:
-                    late.add((name, reader))
-        if pending and len(seen) >= _MAX_JUMPS:
-            self._warn(
-                "The check for jumps that a transport delay carries onto a sample instant or "
-                "into a second delay stopped after {} jumps, so such a case may be missing from "
-                "these warnings.".format(_MAX_JUMPS)
-            )
-        for name, reader in sorted(late):
-            self._warn(
-                "{}: at some of its sample instants a jump arrives through {} at that same "
-                "instant. The fast solver and the exported script can then sample the value from "
-                "before the jump, one sample period late. Compare with the fast solver turned "
-                "off.".format(self._by_name[reader].title, self._by_name[name].title)
-            )
-        for name, reader in sorted(smeared):
-            self._warn(
-                "{}: a jump can reach its input through {}. Unless the jump crosses a limit of "
-                "a Saturation or the zero of an Abs on the way, the fast solver and the exported "
-                "script record it as a smooth curve, and this delay's output is wrong around the "
-                "jump, by less with a smaller time step.".format(
-                    self._by_name[reader].title, self._by_name[name].title
-                )
-            )
-
     def _cycle_reason(self, cycle: List[str]) -> str:
         """Why sampled blocks forming a same-instant loop are refused."""
         return (
             "sampled blocks feed each other at the same instant ({}), and none of them delays "
             "its input, so the loop has no defined update order".format(", ".join(cycle))
-        )
-
-    def _is_sampled_rk4(self, blk: _Block) -> bool:
-        return blk.sampled and blk.fn == "Integrator" and self._integrator_method(blk) == "RK4"
-
-    @property
-    def _is_new_export(self) -> bool:
-        """True for a diagram with a delay, a sampled RK4 or a loop of sampled blocks.
-
-        These were refused, or exported another result, before 2026-12-25.
-
-        Scripts for every other diagram stay byte-identical, so the two fixes in
-        ``simulate()`` and ``scope_traces()`` that concern sampled blocks in
-        general apply only here; ``tasks/todo.md`` records the rest.
-        """
-        return bool(self._delays or self._published) or any(
-            self._is_sampled_rk4(b) for b in self._sampled
         )
 
     def _warn(self, message: str) -> None:
@@ -1737,7 +1609,7 @@ class PythonCodeGenerator:
                 )
             else:
                 what, periods = "Every k*tau", "ts in " + taus
-        return [
+        src = [
             "def sample_instants(t_end, t_grid):",
             '    """{} in (0, t_end], merged and snapped onto the output grid."""'.format(what),
             "    tol = 1e-9 * (abs(t_end) or 1.0)",
@@ -1747,18 +1619,29 @@ class PythonCodeGenerator:
             "        times.extend(k * ts)",
             "    merged = []",
             "    for t in sorted(times):",
-            "        if t <= tol:",
-            "            continue",
-            "        j = int(np.searchsorted(t_grid, t))",
-            "        for cand in (j - 1, j):",
-            "            if 0 <= cand < t_grid.size and abs(t_grid[cand] - t) <= tol:",
-            "                t = float(t_grid[cand])",
-            "                break",
-            "        t = min(t, t_end)",
-            "        if not merged or t - merged[-1] > tol:",
+            "        t = min(on_grid(t, t_grid, tol), t_end)",
+            "        if t > tol and (not merged or t - merged[-1] > tol):",
             "            merged.append(t)",
             "    return np.asarray(merged)",
+            "",
+            "",
+            "def on_grid(t, t_grid, tol):",
+            '    """The output grid point within ``tol`` of ``t`` if there is one, else ``t``."""',
+            "    j = int(np.searchsorted(t_grid, t - tol))",
+            "    return float(t_grid[j]) if j < t_grid.size and t_grid[j] <= t + tol else float(t)",
         ]
+        if self._delays:
+            src += [
+                "",
+                "",
+                "def add_stop(stops, t, now, t_end, t_grid):",
+                '    """Insert ``t`` into the sorted ``stops`` unless it is past or already there."""',
+                "    tol = 1e-9 * (abs(t_end) or 1.0)",
+                "    j = bisect_left(stops, t - tol)",
+                "    if now + tol < t <= t_end + tol and (j == len(stops) or stops[j] > t + tol):",
+                "        stops.insert(j, min(on_grid(t, t_grid, tol), t_end))",
+            ]
+        return src
 
     @staticmethod
     def _corner_times_source() -> List[str]:
@@ -1797,7 +1680,8 @@ class PythonCodeGenerator:
             "# (block, delay tau, output until tau has elapsed, input signal). The solve",
             "# stops at every k*tau, so t - tau always falls in a finished segment. After",
             "# each segment the delayed inputs are stored as a cubic spline through the",
-            "# solver's dense output; _delayed() reads it back.",
+            "# solver's dense output; _delayed() reads it back. A jump in a delayed input",
+            "# comes out tau later, where the solve stops again.",
             "_DELAYS = [",
         ]
         for blk, tau, initial in self._delay_rows:
@@ -1822,8 +1706,8 @@ class PythonCodeGenerator:
             "",
             "def _reset_delays(t_end, dt):",
             '    """Back to the start of a run: no history recorded yet."""',
-            "    _HISTORY.update(starts=[], ends=[], segments=[], slices=None, last=(None, None))",
-            "    _HISTORY.update(tol=1e-9 * (abs(t_end) or 1.0), dt=dt)",
+            "    _HISTORY.update(starts=[], ends=[], segments=[], widths=None, last=(None, None))",
+            "    _HISTORY.update(tol=1e-9 * (abs(t_end) or 1.0), dt=dt, scale=0.0, arrivals=0)",
             "",
             "",
             "_reset_delays(T_END, DT)",
@@ -1835,9 +1719,24 @@ class PythonCodeGenerator:
             "        np.ravel(np.asarray(signals[key] if key else 0.0, dtype=float))",
             "        for _, _, _, key in _DELAYS",
             "    ]",
-            '    if _HISTORY["slices"] is None:',
-            "        stops = np.cumsum([p.size for p in parts])",
-            '        _HISTORY["slices"] = [slice(e - p.size, e) for p, e in zip(parts, stops)]',
+            "    sizes = [p.size for p in parts]",
+            '    old = _HISTORY["widths"] or sizes',
+            "    new = [p if w == 1 else w for p, w in zip(sizes, old)]",
+            '    if new != _HISTORY["widths"]:',
+            "        # A scalar that becomes a vector, such as the initial value of another",
+            "        # delay, holds for every channel of what is recorded so far.",
+            "        stops = np.cumsum(new)",
+            '        _HISTORY["widths"], _HISTORY["last"] = new, (None, None)',
+            '        _HISTORY["slices"] = [slice(e - w, e) for w, e in zip(new, stops)]',
+            "        firsts = np.cumsum(old) - old",
+            "        cols = [f + (k if w > 1 else 0) for f, w, n in zip(firsts, old, new) for k in range(n)]",
+            '        _HISTORY["segments"] = [',
+            '            PPoly(piece.c[:, :, cols], piece.x) for piece in _HISTORY["segments"]',
+            "        ]",
+            '        if np.ndim(_HISTORY["scale"]):',
+            '            _HISTORY["scale"] = _HISTORY["scale"][cols]',
+            "    if new != sizes:",
+            "        parts = [np.resize(p, w) if p.size == 1 else p for p, w in zip(parts, new)]",
             "    return np.concatenate(parts)",
             "",
             "",
@@ -1846,10 +1745,13 @@ class PythonCodeGenerator:
             src += self._corner_times_source() + ["", ""]
         src += [
             "def _record_segment(dense):",
-            '    """Store the delayed inputs over the segment ``dense`` interpolates."""',
+            '    """Store the delayed inputs over the segment ``dense`` interpolates.',
+            "",
+            "    Returns the times at which a jump or a corner in them comes out of a delay.",
+            '    """',
             "    ts = np.asarray(dense.ts, dtype=float)",
             "    if ts.size < 2 or ts[-1] <= ts[0]:",
-            "        return",
+            "        return []",
             "    nodes = []",
             "    for a, b in zip(ts[:-1], ts[1:]):",
             '        n = max({n}, int(np.ceil({n} * (b - a) / _HISTORY["dt"])))'.format(
@@ -1859,19 +1761,17 @@ class PythonCodeGenerator:
             "    # The last node sits just inside the segment: a source that jumps at its",
             "    # end already reads the new value there, and the spline would ring.",
             "    inside = max(1e-9 * (ts[-1] - ts[-2]), 4 * np.spacing(abs(ts[-1])))",
-            "    nodes = np.unique(np.concatenate(nodes + [[ts[-1] - inside]]))",
+            "    # Nodes a rounding error apart are dropped: the slope between them is noise.",
+            "    nodes, end = np.concatenate(nodes), ts[-1] - inside",
+            '    gap = min({!r} * _HISTORY["dt"], 1e-2 * (end - ts[0]))'.format(MIN_NODE_GAP),
+            "    apart = np.diff(nodes, prepend=-np.inf) > gap",
+            "    nodes = np.append(nodes[apart & (nodes < end - gap)], end)",
             "    states = np.atleast_2d(dense(nodes))",
             "    signals = [evaluate(float(t), states[:, j])[1] for j, t in enumerate(nodes)]",
             "    rows = [_delay_inputs(s) for s in signals]",
-            "    start = float(ts[0])",
+            '    _HISTORY["scale"] = np.maximum(_HISTORY["scale"], np.max(np.abs(rows), axis=0))',
+            '    first_new = len(_HISTORY["starts"])',
         ]
-        if self._segments_at_switches:
-            src += [
-                "    # Exactly tau after a source switches, the delay still gives the value",
-                "    # before the jump (DiaBloS restarts its solver 1e-11 of the run later).",
-                '    if any(abs(start - t) <= _HISTORY["tol"] for t in SWITCH_TIMES):',
-                '        start += 1e-2 * _HISTORY["tol"]',
-            ]
         if self._corners:
             src += [
                 "    # One spline per smooth piece. The input can jump at a cut, so the pieces on",
@@ -1889,6 +1789,9 @@ class PythonCodeGenerator:
                 "                for t in known",
                 "                if left < t < right and all(abs(t - c) > near for c in cuts)",
                 "            ]",
+                "            if len(inner) < 3 and right - left > near:",
+                "                # Too short a piece for the solver's own nodes to fix a cubic.",
+                "                inner = [left + (right - left) * k / 4 for k in (1, 2, 3)]",
                 "            piece = [left] + inner + [right]",
                 "            values = [",
                 "                known[t] if t in known else _delay_inputs(evaluate(t, dense(t))[1])",
@@ -1896,10 +1799,11 @@ class PythonCodeGenerator:
                 "            ]",
                 "            segment = CubicSpline(piece, np.asarray(values), axis=0)",
                 "        elif k == 0:",
-                "            segment = rows[0]  # the first cut is right behind the start",
+                "            # The first cut is right behind the start.",
+                "            segment = CubicSpline([left, cut], [rows[0], rows[0]], axis=0)",
                 "        else:",
                 "            break  # the last cut is right before the end",
-                '        _HISTORY["starts"].append(start if k == 0 else left)',
+                '        _HISTORY["starts"].append(left)',
                 '        _HISTORY["ends"].append(right if cut is None else cut + side)',
                 '        _HISTORY["segments"].append(segment)',
                 "        if cut is not None:",
@@ -1908,29 +1812,53 @@ class PythonCodeGenerator:
             ]
         else:
             src += [
-                '    _HISTORY["starts"].append(start)',
+                '    _HISTORY["starts"].append(float(ts[0]))',
                 '    _HISTORY["ends"].append(float(ts[-1]))',
-                '    _HISTORY["segments"].append(',
-                "        rows[0] if len(rows) < 2 else CubicSpline(nodes, np.asarray(rows), axis=0)",
-                "    )",
+                '    _HISTORY["segments"].append(CubicSpline(nodes, np.asarray(rows), axis=0))',
             ]
         src += [
             '    _HISTORY["last"] = (None, None)',
+            "    return _arrivals(max(first_new, 1))",
+            "",
+            "",
+            "def _arrivals(first):",
+            '    """When the discontinuities at the starts of the pieces from ``first`` on arrive."""',
+            "    times = set()",
+            '    for j in range(first, len(_HISTORY["starts"])):',
+            '        t = _HISTORY["starts"][j]',
+            '        old, new = _HISTORY["segments"][j - 1 : j + 1]',
+            '        corner = np.abs(new(t, 1) - old(t, 1)) * _HISTORY["dt"] / {}'.format(
+                NODES_PER_DT
+            ),
+            '        found = np.abs(new(t) - old(t)) > {!r} * _HISTORY["scale"]'.format(JUMP_TOL),
+            '        found |= corner > {!r} * _HISTORY["scale"]'.format(CORNER_TOL),
+            '        for (_, tau, _, _), part in zip(_DELAYS, _HISTORY["slices"]):',
+            '            if np.any(found[part]) and _HISTORY["arrivals"] < {}:'.format(
+                MAX_ARRIVALS
+            ),
+            "                times.add(t + tau)",
+            '                _HISTORY["arrivals"] += 1',
+            '                if _HISTORY["arrivals"] == {}:'.format(MAX_ARRIVALS),
+            '                    print("too many delayed jumps: not stopping at later ones", file=sys.stderr)',
+            "    return sorted(times)",
             "",
             "",
             "def _delayed(i, q):",
-            '    """Input of delay ``i`` at the earlier time ``q`` (its initial value up to 0)."""',
-            '    if q <= _HISTORY["tol"]:',
+            '    """Input of delay ``i`` at the earlier time ``q`` (its initial value before 0).',
+            "",
+            "    On a jump, the time of the read, q + tau, picks the side: the value after it up",
+            "    to the start of the running segment (samples, first point, scopes), the value",
+            "    before it at the segment's end.",
+            '    """',
+            '    starts, ends, near = _HISTORY["starts"], _HISTORY["ends"], 2.0 * _HISTORY["tol"]',
+            "    after = bool(ends) and q + _DELAYS[i][1] <= ends[-1] + 2.0 * near",
+            "    if q < -near or (q <= near and not after):",
             "        return np.atleast_1d(float(_DELAYS[i][2]))",
-            '    if _HISTORY["last"][0] != q:',
-            '        starts, ends = _HISTORY["starts"], _HISTORY["ends"]',
-            "        j = bisect_right(starts, q) - 1",
-            '        if j < 0 or q > ends[j] + _HISTORY["tol"]:',
+            '    if _HISTORY["last"][0] != (q, after):',
+            "        j = (bisect_right(starts, q + near) if after else bisect_left(starts, q - near)) - 1",
+            "        if j < 0 or q > ends[j] + near:",
             '            raise RuntimeError("delay history read at t={:.6g}, not integrated yet".format(q))',
-            '        row = _HISTORY["segments"][j]',
-            "        if not isinstance(row, np.ndarray):",
-            "            row = row(min(max(q, starts[j]), ends[j]))",
-            '        _HISTORY["last"] = (q, row)',
+            '        _HISTORY["last"] = ((q, after), _HISTORY["segments"][j](q))',
             '    return np.array(_HISTORY["last"][1][_HISTORY["slices"][i]], dtype=float)',
         ]
         return src
@@ -1945,11 +1873,8 @@ class PythonCodeGenerator:
         src = []
         for blk in self._published:
             v = blk.var
-            value = 's["out"]'
             if blk.fn == "Integrator":
-                if self._is_sampled_rk4(blk):
-                    value = 's["aux"] if s["stage"] else s["out"]'
-                body = ['    _HELD["{}"] = np.array({}, dtype=float)'.format(v, value)]
+                body = ['    _HELD["{}"] = np.array(s["out"], dtype=float)'.format(v)]
             else:
                 body = [
                     '    y = {} @ s["x"]'.format(self._matrix_const(blk, "C")),
@@ -2015,8 +1940,6 @@ class PythonCodeGenerator:
             src = self._signal_ref(blk, 0)
             if src is None:
                 raise CodegenError("{} has no input".format(blk.title))
-            if self._integrator_method(blk) == "RK4":
-                return head + self._emit_sampled_rk4(blk, ts, src)
             step = {
                 "FWD_EULER": "{ts} * u",
                 "SOLVE_IVP": "{ts} * u",
@@ -2065,50 +1988,6 @@ class PythonCodeGenerator:
         else:  # pragma: no cover - _check_supported admits nothing else
             raise CodegenError("No sampled emitter for {}".format(blk.raw_fn))
         return head + body
-
-    def _emit_sampled_rk4(self, blk: _Block, ts: str, src: str) -> List[str]:
-        """src/diablos/blocks/integrator.py, method RK4, called once per sample.
-
-        The block takes one Runge-Kutta stage per call and holds the stage
-        state in between, so its integral moves by one Ts every four samples.
-        The app does the same on both solvers; the warning says so because the
-        result is not the integral of the input over elapsed time.
-        """
-        message = (
-            "{}: a sampled Integrator with method RK4 takes one of its four stages per "
-            "sample, so in the app and in the exported script it advances by one sample "
-            "time every four samples; use FWD_EULER or TUSTIN to integrate over elapsed "
-            "time.".format(blk.title)
-        )
-        self._warn(message)
-        v = blk.var
-        return [
-            '    s = _DSTATE["{}"]'.format(v),
-            "    u = np.atleast_1d(np.asarray({}, dtype=float)).copy()".format(src),
-            "    # method RK4: one stage per sample, holding the stage state in between, so",
-            "    # the integral advances by one Ts every four samples (as DiaBloS runs it).",
-            '    stage = s["stage"]',
-            '    held = s["aux"] if stage else s["out"]',
-            '    if s["mem"].shape != u.shape:',
-            '        if s["mem"].size != 1:',
-            "            raise RuntimeError({})".format(
-                _str_literal(blk.name + ": input dimension mismatch")
-            ),
-            '        s["mem"] = np.full(u.shape, s["mem"].item())',
-            '    s["K"][stage] = {} * u'.format(ts),
-            '    k1, k2, k3, k4 = s["K"]',
-            "    if stage == 0:",
-            '        s["aux"] = s["mem"] + 0.5 * k1',
-            "    elif stage == 1:",
-            '        s["aux"] = s["mem"] + 0.5 * k2',
-            "    elif stage == 2:",
-            '        s["aux"] = s["mem"] + k3',
-            "    else:",
-            '        s["mem"] = s["mem"] + (1 / 6) * (k1 + 2 * k2 + 2 * k3 + k4)',
-            '        s["out"] = s["mem"].copy()',
-            '    s["stage"] = (stage + 1) % 4',
-            '    _HELD["{}"] = np.array(held, dtype=float)'.format(v),
-        ]
 
     def _emit_sampled_pid(self, blk: _Block) -> List[str]:
         """src/diablos/blocks/pid.py at a sample instant: backward-Euler filter, Ts steps."""
@@ -2250,12 +2129,12 @@ class PythonCodeGenerator:
         add("import os")
         add("import sys")
         if self._delays:
-            add("from bisect import bisect_right")
+            add("from bisect import bisect_left, bisect_right")
         add("")
         add("import numpy as np")
         add("from scipy.integrate import solve_ivp")
         if self._delays:
-            add("from scipy.interpolate import CubicSpline")
+            add("from scipy.interpolate import CubicSpline, PPoly")
             if self._corners:
                 add("from scipy.optimize import brentq")
         add("")
@@ -2521,12 +2400,21 @@ class PythonCodeGenerator:
             "",
             "",
             "def switch_times(t_end, also=()):",
-            '    """SWITCH_TIMES (and ``also``) inside (0, t_end], sorted, de-duplicated."""',
+            '    """SWITCH_TIMES (and ``also``) inside (0, t_end], sorted, de-duplicated.',
+            "",
+            "    Of times closer than 1e-9 of the run the latest stays: the segment that starts",
+            "    there sees every source after its jump.",
+            '    """',
             "    tol = 1e-9 * (abs(t_end) or 1.0)",
-            "    merged = []",
+            "    merged, first = [], 0.0",
             "    for t in sorted(float(v) for v in list(SWITCH_TIMES) + list(also)):",
-            "        if tol < t <= t_end and (not merged or t - merged[-1] > tol):",
+            "        if t <= tol or t > t_end:",
+            "            continue",
+            "        if merged and t - first <= tol:",
+            "            merged[-1] = t",
+            "        else:",
             "            merged.append(t)",
+            "            first = t",
             "    return np.asarray(merged)",
             "",
             "",
@@ -2540,8 +2428,9 @@ class PythonCodeGenerator:
         Euler/RK4: the output grid plus every instant, as
         ``solve_fixed_step_with_breakpoints``. Either way ``sample_hook`` runs
         at t = 0 and at each instant, on the state reached there. Transport
-        delays (adaptive methods only) add every ``k * tau`` to the instants and
-        record each finished segment before the updates at its end.
+        delays (adaptive methods only) add every ``k * tau`` to the instants,
+        record each finished segment before the updates at its end, and add an
+        instant wherever a recorded jump comes out of a delay.
         """
         src = [
             "def simulate(t_end=T_END, dt=DT):",
@@ -2555,8 +2444,9 @@ class PythonCodeGenerator:
             ]
         if self._delays:
             src += [
-                "    Integration stops at every multiple of each delay; the delayed inputs",
-                "    of the finished segment are recorded before the next one starts.",
+                "    Integration stops at every multiple of each delay and wherever a delayed",
+                "    jump arrives; the delayed inputs of the finished segment are recorded",
+                "    before the next one starts.",
             ]
         src += [
             '    """',
@@ -2569,7 +2459,6 @@ class PythonCodeGenerator:
         if self._segments_at_switches:
             src += [
                 "    # Also stop at the source switching times (no samples are due there).",
-                *(["    samples = list(instants)"] if self._delays and self._sampled else []),
                 "    instants = switch_times(t_end, also=instants)",
             ]
         src += [
@@ -2647,40 +2536,10 @@ class PythonCodeGenerator:
                 src += ["        xk = xk + h * np.asarray(rhs(tk, xk), dtype=float)"]
             src += ["        hist[:, k] = xk", "    return hist"]
             return src
-        next_start = ["        t_start = seg_end"]
-        if self._sampled:
-            next_start.insert(0, "        sample_hook(seg_end, x, tol)")
-        if self._delays and self._segments_at_switches:
-            next_start = [
-                "        # k*tau can round to just below a source's switching time. Start the next",
-                "        # segment on the switch, so that its first point sees the new value.",
-                "        edges = [t for t in SWITCH_TIMES if abs(t - seg_end) <= tol and t <= t_end]",
-                "        t_start = max([seg_end] + edges)",
-            ]
-            if self._sampled:
-                next_start += [
-                    "        # A switching time can also round to just below a sample instant. Sample",
-                    "        # at the instant itself: t - tau can be another block's sample instant,",
-                    "        # and a time just below that reads its previous sample.",
-                    "        while samples and samples[0] <= seg_end + tol:",
-                    "            t_start = max(t_start, samples[0])",
-                    "            sample_hook(samples.pop(0), x, tol)",
-                ]
-            next_start += [
-                "        while idx < n and t_grid[idx] <= t_start:",
-                "            x_hist[:, idx] = x",
-                "            idx += 1",
-            ]
         src += [
-            "    for t_hit in list(instants) + [None]:",
-            *(
-                [
-                    "        if idx >= n:",
-                    "            break  # t_end is off the output grid: nothing left to fill",
-                ]
-                if self._is_new_export
-                else []
-            ),
+            "    stops = [float(t) for t in instants]",
+            "    while idx < n:  # past the last output point there is nothing left to fill",
+            "        t_hit = stops.pop(0) if stops else None",
             "        at_instant = t_hit is not None",
             "        seg_end = min(t_end, t_hit) if at_instant else t_end",
             '        hi = int(np.searchsorted(t_grid, seg_end, side="right"))',
@@ -2700,14 +2559,22 @@ class PythonCodeGenerator:
             "        )",
             "        if not sol.success:",
             '            raise RuntimeError("solve_ivp failed: " + str(sol.message))',
-            *(["        _record_segment(sol.sol)"] if self._delays else []),
+            *(
+                [
+                    "        for t in _record_segment(sol.sol):",
+                    "            add_stop(stops, t, seg_end, t_end, t_grid)",
+                ]
+                if self._delays
+                else []
+            ),
             "        produced = min(sol.t.size, n_grid)",
             "        x_hist[:, idx : idx + produced] = sol.y[:, :produced]",
             "        idx += produced",
             "        if not at_instant:",
             "            break",
             "        x = sol.y[:, -1].copy()",
-            *next_start,
+            *(["        sample_hook(seg_end, x, tol)"] if self._sampled else []),
+            "        t_start = seg_end",
             "        if seg_end >= t_end:",
             "            break",
             "    return t_grid, x_hist[: X0.size]" if self._delays else "    return t_grid, x_hist",
@@ -2835,10 +2702,10 @@ class PythonCodeGenerator:
         ]
         if self._sampled:
             src += [
-                "    held = -1",
+                "    held, tol = -1, 1e-9 * (abs(t_grid[-1]) or 1.0)",
                 "    for i, ti in enumerate(t_grid):",
                 "        # The values the sampled blocks held at ti (post-sample at an instant).",
-                "        while held + 1 < len(HELD_HISTORY) and HELD_HISTORY[held + 1][0] <= ti:",
+                "        while held + 1 < len(HELD_HISTORY) and HELD_HISTORY[held + 1][0] <= ti + tol:",
                 "            held += 1",
                 "        if held >= 0:",
                 "            _HELD.clear()",
@@ -2850,31 +2717,18 @@ class PythonCodeGenerator:
                 "    for i, ti in enumerate(t_grid):",
                 "        _, signals = evaluate(ti, x_hist[:, i])",
             ]
-        row = "np.concatenate(parts) if parts else np.zeros(1)"
         src += [
             "        for spec, buf in zip(SCOPES, buffers):",
-            "            parts = [",
-            "                np.atleast_1d(np.asarray(signals[key] if key else 0.0, dtype=float)).ravel()",
-            '                for key in spec["sources"]',
-            "            ]",
-        ]
-        if self._is_new_export:
-            src += [
-                "            row = {}".format(row),
-                "            if buf and row.size != buf[0].size:",
-                "                # A delayed or integrated vector can start as a scalar: keep the",
-                "                # first width, padding or truncating, as the DiaBloS Scope does.",
-                "                n = min(row.size, buf[0].size)",
-                "                row = np.concatenate([row[:n], np.zeros(buf[0].size - n)])",
-                "            buf.append(row)",
-            ]
-        else:
-            src += ["            buf.append({})".format(row)]
-        src += [
+            "            buf.append(",
+            "                [",
+            "                    np.atleast_1d(np.asarray(signals[key] if key else 0.0, dtype=float)).ravel()",
+            '                    for key in spec["sources"]',
+            "                ]",
+            "            )",
             "    results = []",
             "    taken = set()",
             "    for spec, buf in zip(SCOPES, buffers):",
-            "        data = np.array(buf) if buf else np.zeros((len(t_grid), 1))",
+            "        data = stack_channels(buf)",
             '        labels = list(spec["labels"])',
             "        while len(labels) < data.shape[1]:",
             '            labels.append("{}-{}".format(spec["name"], len(labels)))',
@@ -2886,6 +2740,20 @@ class PythonCodeGenerator:
             "            traces[name] = data[:, j]",
             '        results.append((spec["title"], traces))',
             "    return results",
+            "",
+            "",
+            "def stack_channels(rows):",
+            '    """One row per output time, one column per channel.',
+            "",
+            "    A vector can start as a scalar, such as the initial value of a delay or an",
+            "    integrator. The scalar then holds for every channel.",
+            '    """',
+            "    columns = []",
+            "    for port in zip(*rows):",
+            "        width = next((p.size for p in port if p.size > 1), 1)",
+            "        full = [np.resize(p, width) if p.size == 1 else p[:width] for p in port]",
+            "        columns.append(np.array([np.pad(p, (0, width - p.size)) for p in full]))",
+            "    return np.concatenate(columns, axis=1) if columns else np.zeros((len(rows), 1))",
             "",
             "",
             "def unique_label(name, taken):",

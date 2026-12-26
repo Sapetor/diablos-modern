@@ -4,6 +4,26 @@ All notable changes to DiaBloS will be documented in this file.
 
 ## [Unreleased]
 
+Rerun fast-solver simulations with a TransportDelay whose input jumps, and any
+simulation with a sampled Integrator set to RK4. Export scripts of such diagrams
+again.
+
+### Changed
+- A TransportDelay outputs its first input exactly at `t = delay` on both solvers. Before, it could still give the initial value at that instant, depending on rounding.
+- A sampled Integrator set to RK4 advances by one sample time per sample. It used to need four samples, on both solvers and in exported scripts.
+- A sampled block that feeds itself without a delay, such as a ZeroOrderHold round a Gain, gives its new sample to every other block at once on the interpreter, as the fast solver does.
+- A user block with states and `direct_feedthrough = False` breaks a loop with a sampled controller. Such a loop used to be refused.
+
+### Fixed
+- Jumps that pass through a TransportDelay arrive at their exact time on the fast solver and in exported scripts: Step edges, sampled signals, short pulses and the start of another delay. A jump that arrived at a sample instant could be sampled one period late, and two delays in series distorted it. The export no longer warns about these cases.
+- Signals that rest exactly on a limit of a Saturation, a corner of a Deadband or the zero of an Abs no longer switch the fast solver to a fixed step, which reduced the accuracy of the rest of the run.
+- A loop through a clocked NetworkChannel and a ZeroOrderHold no longer runs one sample late on the interpreter.
+- A Scope or Export block keeps all channels and all samples of a vector signal that starts as a scalar, such as the initial value of a TransportDelay.
+- A vector signal through two TransportDelay blocks runs on the fast solver and in exported scripts.
+- Exported scripts of sampled diagrams no longer stop when the run ends between two output points, or when a vector enters an Integrator with a scalar initial condition.
+- A FieldProbe or another field block with a workspace variable in its parameters no longer forces the run onto the interpreter.
+- The fast solver logs a warning when a Hysteresis block feeds its own input in a way that leaves it no consistent state.
+
 ## [1.3.0] - 2026-12-26
 
 Upgrade if you export Python scripts or LaTeX figures from diagrams that

@@ -3,6 +3,7 @@ SimulationEngine - Execution and analysis logic for DiaBloS.
 Handles simulation initialization, execution loops, and diagram analysis.
 """
 
+import copy
 import logging
 import time as time_module
 from typing import List, Dict, Tuple, Any, Optional, Union
@@ -21,6 +22,11 @@ from diablos.core.engine.compile_cache import (
     workspace_fingerprint,
 )
 from diablos.core.engine.block_params import push_down_internal_params
+from diablos.core.engine.memory_blocks import (
+    has_state_output,
+    is_memory_block,
+    is_state_output_channel,
+)
 from diablos.core.engine.sample_times import SampleTimeError, propagate_sample_times
 from diablos.core.engine import graph_analysis
 from diablos.core.engine.algebraic_loop import AlgebraicLoop, AlgebraicLoopError
@@ -132,6 +138,11 @@ class SimulationEngine:
         self.timeline: np.ndarray = np.array([0.0])
         self.outs: List[Any] = []
         self.memory_blocks: set = set()
+        # Memory blocks whose execute() has no output-only mode: their output
+        # is read from a trial execution (see _state_output).
+        self.state_output_blocks: set = set()
+        # User blocks that break a loop execution init could not solve.
+        self._loop_breakers: set = set()
         self.max_hier: int = 0
         self.rk45_len: bool = False
         self.rk_counter: int = 0
@@ -247,11 +258,12 @@ class SimulationEngine:
             for block in self.active_blocks_list:
                 self._resolve_block_params(block, current_dt, workspace_manager, ws_fp)
 
-            # Identify memory blocks (on ACTIVE list, after param resolution)
-            self.identify_memory_blocks()
-
             # Propagate sample times for multi-rate simulation
             self.propagate_sample_times()
+
+            # Identify memory blocks (on ACTIVE list, after param and rate resolution)
+            self._loop_breakers = set()
+            self.identify_memory_blocks()
 
             # Count RK45 integrators
             self.rk45_len = self.count_rk45_integrators()
@@ -270,6 +282,9 @@ class SimulationEngine:
             # (see _defers_t0_output), and the ones Loop 2 then ran for real.
             self._t0_deferred = {}
             self._t0_executed = set()
+            # Deferred block -> consumers in a loop with it that got its Loop 1
+            # value (see _release_t0_deferred).
+            self._t0_seeded = {}
             if not self._init_execute_sources(blocks_to_exec):
                 return False
 
@@ -440,25 +455,46 @@ class SimulationEngine:
         blocks (``b_type`` 1) keep the Loop 1 value, which is their true
         y(0) = C x(0).
         """
-        return block.b_type == 2 and required_ports > 0
+        return (
+            block.b_type == 2 and required_ports > 0 and block.name not in self.state_output_blocks
+        )
 
-    def _release_t0_deferred(self, uncomputed_blocks, h_count) -> bool:
-        """Loop 2 stalled with deferred blocks still waiting: they sit in a
-        loop of direct-feedthrough blocks only. Fall back to their Loop 1
-        ``output_only`` value, which breaks the loop as it always has. Returns
-        True if any block was released."""
+    def _release_t0_deferred(self, uncomputed_blocks) -> bool:
+        """Loop 2 stalled; break the loops that pass through a deferred block.
+
+        Such a loop has direct feedthrough all the way round. Its members read
+        the block's Loop 1 ``output_only`` value, which lets Loop 2 reach the
+        block and run it. Consumers outside the loop wait for that result.
+        Returns True if any block received a value."""
         released = False
         for block in uncomputed_blocks:
-            out_value = self._t0_deferred.pop(block.name, None)
-            if out_value is None:
+            out_value = self._t0_deferred.get(block.name)
+            if not out_value or block.name in self._t0_seeded:
                 continue
-            block.computed_data = True
-            self.update_global_list(block.name, h_value=0, h_assign=True)
-            if out_value:
-                self.propagate_outputs(block, out_value)
-            logger.debug(f"Released {block.name} with its output_only value (loop at t=0)")
-            released = True
+            seeded = [
+                (consumer, out_value[srcport], dstport)
+                for consumer, srcport, dstport in self._propagation_targets(block.name)
+                if srcport in out_value
+                and (consumer is block or self.leads_to(consumer, {block.name}))
+            ]
+            for consumer, value, dstport in seeded:
+                consumer.input_queue[dstport] = value
+                consumer.data_received += 1
+            self._t0_seeded[block.name] = [consumer for consumer, _, _ in seeded]
+            released = released or bool(seeded)
         return released
+
+    def leads_to(self, block, targets) -> bool:
+        """True when a block named in ``targets`` waits, directly or not, for ``block``."""
+        seen, stack = set(), [block] if targets else []
+        while stack:
+            for consumer, _, _ in self._propagation_targets(stack.pop().name):
+                if consumer.name in targets:
+                    return True
+                if consumer.name not in seen and not consumer.computed_data:
+                    seen.add(consumer.name)
+                    stack.append(consumer)
+        return False
 
     def _init_resolve_hierarchy(self, blocks_to_exec, check_loop):
         """Loop 2 of execution init: the hierarchy-resolution fixpoint --
@@ -514,6 +550,8 @@ class SimulationEngine:
                     deferred = self._t0_deferred.pop(block.name, None) is not None
                     if deferred:
                         self._t0_executed.add(block.name)
+                        for consumer in self._t0_seeded.get(block.name, ()):
+                            consumer.data_received -= 1  # delivered again below
                     self.update_global_list(
                         block.name, h_value=0 if deferred else h_count, h_assign=True
                     )
@@ -540,7 +578,7 @@ class SimulationEngine:
                 if not uncomputed_blocks:
                     break
 
-                if self._release_t0_deferred(uncomputed_blocks, h_count):
+                if self._release_t0_deferred(uncomputed_blocks):
                     check_loop = self.count_computed_global_list()
                     h_count += 1
                     continue
@@ -746,7 +784,7 @@ class SimulationEngine:
         block.exec_params = workspace_manager.resolve_block_params(block)
         # Copy internal parameters (those starting with '_')
         block.exec_params.update({k: v for k, v in block.params.items() if k.startswith("_")})
-        block.exec_params["dtime"] = step
+        self._stamp_step(block, step)
         block.exec_params["_source_params_fingerprint"] = params_fp
         block.exec_params["_workspace_fingerprint"] = workspace_fp
 
@@ -797,7 +835,10 @@ class SimulationEngine:
                     )
                     return False
 
-                out_value = block.block_instance.execute(**kwargs)
+                if output_only and block.name in self.state_output_blocks:
+                    out_value = self._state_output(block)
+                else:
+                    out_value = block.block_instance.execute(**kwargs)
 
             if out_value is None:
                 logger.error(f"Block {block.name} returned None")
@@ -818,6 +859,18 @@ class SimulationEngine:
             logger.error(f"Error executing block {block.name}: {e}", exc_info=True)
             self.error_msg = tr("Block '{name}' failed: {error}", name=block.name, error=e)
             return {"E": True, "error": self.error_msg}
+
+    def _state_output(self, block: DBlock) -> Any:
+        """Output of a block that depends on its state only, without advancing it.
+
+        ``execute()`` runs on a copy of the parameters, which hold all of the
+        block's state. The input does not matter for the output; the last one
+        received has the right shape.
+        """
+        inputs = {p: block.input_queue.get(p, np.zeros(1)) for p in range(block.in_ports)}
+        return block.block_instance.execute(
+            time=self.time_step, inputs=inputs, params=copy.deepcopy(block.exec_params)
+        )
 
     def _active_line_source(self):
         """Lines to analyze: the active (post-init) list once execution is set
@@ -893,6 +946,12 @@ class SimulationEngine:
             block.hierarchy = self.global_computed_list[i]["hierarchy"]
 
     @staticmethod
+    def _stamp_step(block: DBlock, step: float) -> None:
+        """Tell the block the step it advances per call, and whether that is a sample period."""
+        block.exec_params["dtime"] = step
+        block.exec_params["_sampled_"] = block.effective_sample_time > 0
+
+    @staticmethod
     def _integrator_method(params) -> str:
         """Canonical integration-strategy name stored in ``params['method']``.
 
@@ -915,13 +974,14 @@ class SimulationEngine:
         The interpreter runs four sub-steps per simulation step when this is
         true, so it must agree with the block's own method resolution: a
         diagram saved with the legacy "RK45" spelling would otherwise get one
-        sub-step per step and a trace stretched by 4x.
+        sub-step per step and a trace stretched by 4x. A sampled integrator
+        does not count: it takes one step per sample (see ``Integrator``).
 
         Returns:
             bool: True if fixed-step RK4 integrators exist
         """
         for block in self.active_blocks_list:
-            if block.block_fn in ("Integrator", "External"):
+            if block.block_fn in ("Integrator", "External") and block.effective_sample_time <= 0:
                 if self._integrator_method(block.params) == "RK4":
                     return True
         return False
@@ -970,6 +1030,12 @@ class SimulationEngine:
             try:
                 loop.check_supported()
             except AlgebraicLoopError as e:
+                breakers = [b for b in loop.members if has_state_output(b)]
+                if breakers and not any(getattr(b, "external", False) for b in loop.members):
+                    if not self._init_break_loop(breakers):
+                        return None
+                    solved = True
+                    continue
                 self.error_msg, self.error_block = str(e), e.block
                 logger.error(self.error_msg)
                 return None
@@ -990,6 +1056,27 @@ class SimulationEngine:
             logger.error(self.error_msg)
             return None
         return solved
+
+    def _init_break_loop(self, breakers) -> bool:
+        """Make strictly proper user blocks memory blocks, as Loop 1 treats those.
+
+        Only for a loop with a sampled block in it, which cannot be iterated.
+        Returns False with ``error_msg``/``error_block`` set on a block error.
+        """
+        for block in breakers:
+            self._loop_breakers.add(block.name)
+            self.memory_blocks.add(block.name)
+            self.state_output_blocks.add(block.name)
+            out_value = self.execute_block(block, output_only=True)
+            if not isinstance(out_value, dict) or out_value.get("E"):
+                if isinstance(out_value, dict):
+                    self.error_msg = out_value.get("error", tr("Unknown error"))
+                self.error_block = block.name
+                return False
+            block.computed_data = True
+            self.update_global_list(block.name, h_value=0, h_assign=True)
+            self.propagate_outputs(block, out_value)
+        return True
 
     def solve_algebraic_loop(self, loop, h_value=0, h_assign=False) -> bool:
         """Solve ``loop`` for the current step, mark it computed, propagate it.
@@ -1210,9 +1297,8 @@ class SimulationEngine:
         module for the unconditional set (OUTPUT_ONLY_SAFE_BLOCK_FNS) and
         conditional helpers (is_strictly_proper_tf, is_zero_D_statespace).
         """
-        from diablos.core.engine.memory_blocks import is_memory_block
-
         self.memory_blocks = set()
+        self.state_output_blocks = set()
         for block in self.active_blocks_list:
             # requires_inputs=False blocks (sources) are always safe to call
             # with output_only=True; treat them as memory blocks too so the
@@ -1228,6 +1314,9 @@ class SimulationEngine:
 
             if is_memory_block(block):
                 self.memory_blocks.add(block.name)
+            elif block.name in self._loop_breakers or is_state_output_channel(block):
+                self.memory_blocks.add(block.name)
+                self.state_output_blocks.add(block.name)
         logger.debug(f"MEMORY BLOCKS IDENTIFIED: {self.memory_blocks}")
 
     def propagate_sample_times(self) -> None:
@@ -1239,7 +1328,8 @@ class SimulationEngine:
         - Inherited rate (0 = inherit from fastest connected input)
         - Continuous (-1 = execute every timestep, default)
 
-        Must be called after identify_memory_blocks() during initialization.
+        Must be called before identify_memory_blocks() during initialization:
+        whether a NetworkChannel is a memory block depends on its rate.
         """
         logger.debug("Propagating sample times...")
 
@@ -1309,7 +1399,7 @@ class SimulationEngine:
         # cont2discrete) see the correct step.
         for block in self.active_blocks_list:
             if getattr(block, "exec_params", None):
-                block.exec_params["dtime"] = block.execution_step(self.sim_dt)
+                self._stamp_step(block, block.execution_step(self.sim_dt))
 
         # Log resolved sample times
         discrete_blocks = [

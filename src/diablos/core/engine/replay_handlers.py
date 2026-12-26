@@ -19,16 +19,17 @@ else:
 * :func:`replay_fallback` -- ``block.execute()`` for anything unlisted
   (optimization primitives, user blocks).
 
-Every handler reads its parameters from ``block.params`` exactly as the
-former inline branches did; state that must persist across replay steps
-lives in ``block.params`` / ``block.exec_params``, never on the handler.
+Every handler reads its parameters through ``runtime_params(block)``: the raw
+``block.params`` may still hold the names of workspace variables. State that
+must persist across replay steps lives there too, never on the handler.
 """
 
 import logging
-from typing import Any, Callable, Dict, Set
+from typing import Any, Callable, Dict, List, Set
 
 import numpy as np
 
+from diablos.blocks.input_helpers import fit_channels
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.pde_ops import wave_energy_1d
 from diablos.core.safe_eval import SafeEvalError, safe_expr, safe_literal
@@ -56,12 +57,14 @@ class ReplayStep:
 class ReplayRun:
     """Per-run bookkeeping shared by the recorders."""
 
-    __slots__ = ("num_steps", "scope_width_warned")
+    __slots__ = ("num_steps", "scope_width_warned", "scope_widths")
 
     def __init__(self, num_steps: int):
         self.num_steps = num_steps
         # Scopes whose sample width changed mid-run (warned once each).
         self.scope_width_warned: Set[str] = set()
+        # Channels per input port of each Scope.
+        self.scope_widths: Dict[str, List[int]] = {}
 
 
 Handler = Callable[[ReplayStep, Any, Dict[int, Any]], Any]
@@ -91,14 +94,14 @@ def _replay_integrator(step, block, inputs):
 def _replay_heat_1d(step, block, inputs):
     T = step.states.get(block.name)
     if T is None:
-        return np.zeros(int(block.params.get("N", 20)))
+        return np.zeros(int(runtime_params(block).get("N", 20)))
     step.signals[block.name + "_out1"] = float(np.mean(T))  # T_avg
     return T
 
 
 def _replay_wave_1d(step, block, inputs):
     # State is [u, v]; the primary output is the displacement u.
-    N = int(block.params.get("N", 50))
+    N = int(runtime_params(block).get("N", 50))
     state = step.states.get(block.name)
     if state is None:
         return np.zeros(N)
@@ -108,12 +111,12 @@ def _replay_wave_1d(step, block, inputs):
     # Full kinetic+potential energy, single-sourced with the block's
     # execute() via pde_ops.wave_energy_1d so the solve/replay path reports
     # the same energy the interpreter does.
-    step.signals[block.name + "_out2"] = float(wave_energy_1d(u, v, block.params))
+    step.signals[block.name + "_out2"] = float(wave_energy_1d(u, v, runtime_params(block)))
     return u
 
 
 def _total_over_domain(c, block):
-    L = float(block.params.get("L", 1.0))
+    L = float(runtime_params(block).get("L", 1.0))
     N = len(c)
     dx = L / (N - 1) if N > 1 else 1.0
     return dx, float(np.sum(c) * dx)
@@ -122,7 +125,7 @@ def _total_over_domain(c, block):
 def _replay_advection_1d(step, block, inputs):
     c = step.states.get(block.name)
     if c is None:
-        return np.zeros(int(block.params.get("N", 50)))
+        return np.zeros(int(runtime_params(block).get("N", 50)))
     _dx, c_total = _total_over_domain(c, block)
     step.signals[block.name + "_out1"] = c_total
     return c
@@ -131,19 +134,19 @@ def _replay_advection_1d(step, block, inputs):
 def _replay_diffusion_reaction_1d(step, block, inputs):
     c = step.states.get(block.name)
     if c is None:
-        return np.zeros(int(block.params.get("N", 50)))
+        return np.zeros(int(runtime_params(block).get("N", 50)))
     dx, c_total = _total_over_domain(c, block)
     step.signals[block.name + "_out1"] = c_total
-    k = float(block.params.get("k", 0.1))
-    n_order = int(block.params.get("n", 1))
+    k = float(runtime_params(block).get("k", 0.1))
+    n_order = int(runtime_params(block).get("n", 1))
     reaction = np.sum(k * np.power(np.maximum(c, 0), n_order)) * dx
     step.signals[block.name + "_out2"] = float(reaction)  # reaction_rate
     return c
 
 
 def _replay_heat_2d(step, block, inputs):
-    Nx = int(block.params.get("Nx", 20))
-    Ny = int(block.params.get("Ny", 20))
+    Nx = int(runtime_params(block).get("Nx", 20))
+    Ny = int(runtime_params(block).get("Ny", 20))
     state = step.states.get(block.name)
     T_field = state.reshape((Ny, Nx)) if state is not None else np.zeros((Ny, Nx))
     step.signals[block.name + "_out1"] = float(np.mean(T_field))  # T_avg
@@ -164,8 +167,8 @@ def _replay_field_probe_2d(step, block, inputs):
     if field is None:
         return 0.0
     Ny_f, Nx_f = field.shape
-    x_norm = max(0, min(1, float(block.params.get("x_position", 0.5))))
-    y_norm = max(0, min(1, float(block.params.get("y_position", 0.5))))
+    x_norm = max(0, min(1, float(runtime_params(block).get("x_position", 0.5))))
+    y_norm = max(0, min(1, float(runtime_params(block).get("y_position", 0.5))))
     i_float = x_norm * (Nx_f - 1)
     j_float = y_norm * (Ny_f - 1)
     i0 = int(np.floor(i_float))
@@ -191,8 +194,8 @@ def _replay_field_slice(step, block, inputs):
     if field is None:
         return np.array([0.0])
     Ny_f, Nx_f = field.shape
-    direction = block.params.get("slice_direction", "x")
-    position = float(block.params.get("slice_position", 0.5))
+    direction = runtime_params(block).get("slice_direction", "x")
+    position = float(runtime_params(block).get("slice_position", 0.5))
     if direction.lower() == "x":
         j = max(0, min(Ny_f - 1, int(position * (Ny_f - 1))))
         return field[j, :]
@@ -202,10 +205,10 @@ def _replay_field_slice(step, block, inputs):
 
 def _replay_state_variable(step, block, inputs):
     # Discrete state with a one-step delay: the input seen at step k becomes
-    # the output at step k+1. State lives in block.params so it persists
+    # the output at step k+1. State lives in runtime_params(block) so it persists
     # across replay steps; it is re-initialized whenever _init_start_ is
     # True so reset_memblocks takes effect between runs.
-    params = block.params
+    params = runtime_params(block)
     if params.get("_init_start_", True) or "_replay_state_" not in params:
         initial = params.get("initial_value", [1.0])
         if isinstance(initial, str):
@@ -284,7 +287,7 @@ def _replay_math_function(step, block, inputs):
     # Keep the input as an array so vector signals work.
     val = np.asarray(inputs.get(0, 0.0), dtype=float)
     # Both 'function' and 'expression' keys are accepted for backward compatibility.
-    func_raw = block.params.get("function", block.params.get("expression", "sin"))
+    func_raw = runtime_params(block).get("function", runtime_params(block).get("expression", "sin"))
     op = MATHFUNCTION_OPS.get(str(func_raw).lower())
     try:
         if op is not None:
@@ -300,7 +303,7 @@ def _replay_hysteresis(step, block, inputs):
     # kernel-driven Hysteresis is latched by the event solve's mode history).
     # The relay latch is scalar; reduce vector inputs safely.
     val = float(np.ravel(inputs.get(0, 0.0))[0])
-    params = block.params
+    params = runtime_params(block)
     upper = float(params.get("upper", 0.5))
     lower = float(params.get("lower", -0.5))
     high_val = float(params.get("high", 1.0))
@@ -322,8 +325,8 @@ def _replay_demux(step, block, inputs):
     # output_shape (mirrors src/diablos/blocks/demux.py). Port 0 is the primary output;
     # the rest go to "{name}_out{p}".
     arr = np.atleast_1d(np.asarray(inputs.get(0, 0.0), dtype=float)).flatten()
-    output_shape = max(1, int(block.params.get("output_shape", 1)))
-    n_outputs = max(1, int(block.params.get("_outputs_", getattr(block, "out_ports", 1))))
+    output_shape = max(1, int(runtime_params(block).get("output_shape", 1)))
+    n_outputs = max(1, int(runtime_params(block).get("_outputs_", getattr(block, "out_ports", 1))))
     for p in range(1, n_outputs):
         step.signals[block.name + f"_out{p}"] = arr[p * output_shape : (p + 1) * output_shape]
     return arr[0:output_shape]
@@ -335,11 +338,11 @@ def _replay_field_probe(step, block, inputs):
     N = len(field)
     if N == 0:
         return 0.0
-    position = float(block.params.get("position", 0.5))
-    if block.params.get("position_mode", "normalized") == "normalized":
+    position = float(runtime_params(block).get("position", 0.5))
+    if runtime_params(block).get("position_mode", "normalized") == "normalized":
         idx_float = position * (N - 1)
     else:
-        idx_float = (position / float(block.params.get("L", 1.0))) * (N - 1)
+        idx_float = (position / float(runtime_params(block).get("L", 1.0))) * (N - 1)
     idx_float = max(0, min(N - 1, idx_float))
     idx_low = int(np.floor(idx_float))
     idx_high = min(idx_low + 1, N - 1)
@@ -435,45 +438,45 @@ def _record_scope(run, block, inputs, i, t):
     n_inputs = getattr(block, "in_ports", 1)
     # Flatten every port so vector signals expand into individual channels
     # (matching Scope.execute()).
-    combined = [np.atleast_1d(inputs.get(port, 0.0)).flatten() for port in range(n_inputs)]
-    new_sample = np.concatenate(combined) if combined else np.array([0.0])
-    vec_dim = len(new_sample)
+    parts = [np.atleast_1d(inputs.get(port, 0.0)).flatten() for port in range(n_inputs)]
+    parts = [part if part.size else np.zeros(1) for part in parts] or [np.zeros(1)]
 
     if i == 0:
         # The sample count is known up front, so the history is preallocated
         # as the (num_steps, vec_dim) array the plotter wants.
-        try:
-            sample_dtype = np.promote_types(new_sample.dtype, np.float64)
-        except TypeError:
-            sample_dtype = float
-        exec_params["vector"] = np.zeros((run.num_steps, vec_dim), dtype=sample_dtype)
+        run.scope_widths[block.name] = [part.size for part in parts]
+        vec_dim = sum(run.scope_widths[block.name])
+        exec_params["vector"] = np.zeros((run.num_steps, vec_dim))
         exec_params["vec_dim"] = vec_dim
         exec_params["vec_labels"] = _scope_labels(block, vec_dim)
 
+    before = run.scope_widths[block.name]
+    row, widths, columns = fit_channels(parts, before)
+    if columns is not None:
+        run.scope_widths[block.name] = widths
+        exec_params["vector"] = exec_params["vector"][:, columns]
+        exec_params["vec_dim"] = row.size
+        exec_params["vec_labels"] = _scope_labels(block, row.size)
     history = exec_params["vector"]
-    width = history.shape[1]
-    if new_sample.size == width:
-        history[i] = new_sample
-    else:
-        # Keep the first width, pad/truncate, and say so once (a ragged
-        # history used to lose the whole trace).
-        n_common = min(new_sample.size, width)
-        history[i, :n_common] = new_sample[:n_common]
-        if block.name not in run.scope_width_warned:
-            run.scope_width_warned.add(block.name)
-            logger.warning(
-                "Scope %s: input width changed mid-run (%d -> %d); "
-                "padding/truncating to the first width.",
-                block.name,
-                width,
-                new_sample.size,
-            )
+    history[i] = row
+    if (
+        any(part.size not in (1, width) for part, width in zip(parts, widths))
+        and block.name not in run.scope_width_warned
+    ):
+        run.scope_width_warned.add(block.name)
+        logger.warning(
+            "Scope %s: input width changed mid-run (%s -> %s); "
+            "padding/truncating to the first width.",
+            block.name,
+            widths,
+            [part.size for part in parts],
+        )
 
     if i == run.num_steps - 1:
         logger.info(
             "Replay Scope %s: vec_dim=%d, samples=%d, labels=%s",
             block.name,
-            vec_dim,
+            row.size,
             len(history),
             exec_params.get("vec_labels"),
         )
@@ -496,7 +499,7 @@ def _record_field_scope_2d(run, block, inputs, i, t):
         exec_params["_field_history_2d_"] = []
         exec_params["_time_history_"] = []
     # Store every N frames to reduce memory.
-    sample_interval = int(block.params.get("sample_interval", 5))
+    sample_interval = int(runtime_params(block).get("sample_interval", 5))
     if i % sample_interval == 0:
         exec_params["_field_history_2d_"].append(field.copy())
         exec_params["_time_history_"].append(t)

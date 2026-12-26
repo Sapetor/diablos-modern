@@ -205,9 +205,9 @@ class TestTransportDelay:
 
             target_time = t - delay
 
-            # Before delay or when target_time <= first buffer entry: returns initial_value (1,)
-            # When target_time is strictly between buffer entries: vector preserved (3,)
-            if target_time <= 0.0:  # Includes boundary case where target_time == time_buffer[0]
+            # Before the delay has elapsed: initial_value (1,). From t = delay on,
+            # where the first recorded sample is due: the vector (3,).
+            if target_time < -1e-12:
                 assert result[0].shape == (1,)
             elif i > 5:  # After enough buffer built up and target_time > time_buffer[0]
                 assert result[0].shape == (3,)
@@ -219,6 +219,22 @@ class TestTransportDelay:
         # Expected: delayed by 0.05s
         expected = np.array([t_final - delay, 2 * (t_final - delay), 3 * (t_final - delay)])
         np.testing.assert_allclose(result[0], expected, atol=0.02)
+
+    @pytest.mark.parametrize("accumulated", [False, True])
+    @pytest.mark.parametrize("delay", [0.1, 0.15, 0.3, 0.35, 0.6, 0.7])
+    @pytest.mark.parametrize("dt", [0.001, 0.01, 0.05])
+    def test_first_input_comes_out_exactly_after_the_delay(self, dt, delay, accumulated):
+        """t - delay rounds to either side of 0; the sample due is the one of t = 0."""
+        from diablos.blocks.transport_delay import TransportDelayBlock
+
+        block = TransportDelayBlock()
+        params = {"delay_time": delay, "initial_value": -1.0, "_init_start_": True}
+        clock, n = 0.0, round(delay / dt)
+        for i in range(n + 1):
+            t = clock if accumulated else i * dt
+            y = block.execute(t, {0: np.array([5.0 + t])}, params)[0]
+            assert y[0] == (-1.0 if i < n else pytest.approx(5.0, abs=1e-9))
+            clock += dt
 
     def test_negative_delay_clamped_to_zero(self):
         """Negative delay should be clamped to zero."""

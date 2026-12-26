@@ -316,6 +316,10 @@ class IntegratorBlock(BaseBlock):
         # Diagrams saved before the rename store "RK45" for what is really
         # fixed-step RK4; accept both here so either name selects the same path.
         method = resolve_method(params.get("method", "SOLVE_IVP"))
+        if method == "RK4" and params.get("_sampled_"):
+            # The input is held over the sample period, so the four stages are
+            # equal and add up to one Euler step. There is one call per sample.
+            method = "FWD_EULER"
 
         # Initialization
         init_mgr = InitStateManager(params)

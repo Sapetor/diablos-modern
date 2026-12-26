@@ -140,15 +140,14 @@ class TestSharedTaxonomyConsistency:
     """
 
     def test_engine_uses_shared_module(self):
-        """SimulationEngine.identify_memory_blocks imports the shared helper."""
+        """SimulationEngine.identify_memory_blocks calls the shared helper."""
         import inspect
-        from diablos.core.engine import simulation_engine
+        from diablos.core.engine import memory_blocks, simulation_engine
 
+        assert simulation_engine.is_memory_block is memory_blocks.is_memory_block
         src = inspect.getsource(simulation_engine.SimulationEngine.identify_memory_blocks)
-        assert (
-            "from diablos.core.engine.memory_blocks import" in src or "memory_blocks import" in src
-        ), (
-            "identify_memory_blocks no longer references the shared "
+        assert "is_memory_block(block)" in src, (
+            "identify_memory_blocks no longer uses the shared "
             "memory_blocks module — the taxonomy has drifted again."
         )
 

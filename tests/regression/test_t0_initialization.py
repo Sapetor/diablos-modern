@@ -98,8 +98,8 @@ class TestInterpreterT0:
 
     def test_a_loop_of_feedthrough_blocks_still_resolves(self, qapp, tmp_path):
         """Step -> Sum -> PID -> Gain -> back to the Sum has no dynamic block
-        to break it at t = 0: the PID falls back to its output_only value
-        there, as before, and the run proceeds."""
+        to break it: the Gain reads the PID's previous output (at t = 0 its
+        output_only value, 0) and the Scope reads the new one."""
         from diablos.core.diagram_builder import DiagramBuilder
 
         b = DiagramBuilder(sim_time=0.1, sim_dt=0.01)
@@ -115,8 +115,11 @@ class TestInterpreterT0:
         b.connect(pid, 0, sc, 0)
         _, slow = _run(b, tmp_path, 0.1, 0.01, fast=False)
         y = _y(slow)
-        assert y.size == 11 and np.all(np.isfinite(y))
-        assert y[0] == 0.0
+        exact, previous = [], 0.0
+        for _ in range(11):
+            previous = 0.5 * (1.0 - previous)
+            exact.append(previous)
+        np.testing.assert_allclose(y, exact, rtol=0, atol=1e-12)
 
 
 def _sampled_latch(order, upper=0.2, lower=-0.2, init_angle=0.6, omega=2.0):

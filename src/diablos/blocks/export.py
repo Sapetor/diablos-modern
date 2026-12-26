@@ -80,6 +80,17 @@ class ExportBlock(BaseBlock):
         path.lineTo(0.8, 0.7)
         return path
 
+    @staticmethod
+    def _channel_labels(params):
+        """One label per channel (a plain string for a single one)."""
+        labels = params["str_name"]
+        if labels == "default":
+            labels = params["_name_"] + "-0"
+        labels = labels.replace(" ", "").split(",")[: params["vec_dim"]]
+        for i in range(len(labels), params["vec_dim"]):
+            labels.append(params["_name_"] + "-" + str(i))
+        return labels[0] if params["vec_dim"] == 1 else labels
+
     def execute(self, time, inputs, params, **kwargs):
         """
         Save and export block signals.
@@ -109,18 +120,7 @@ class ExportBlock(BaseBlock):
             except TypeError:
                 params["vec_dim"] = 1
 
-            labels = params["str_name"]
-            if labels == "default":
-                labels = params["_name_"] + "-0"
-            labels = labels.replace(" ", "").split(",")
-            if len(labels) < params["vec_dim"]:
-                for i in range(len(labels), params["vec_dim"]):
-                    labels.append(params["_name_"] + "-" + str(i))
-            elif len(labels) > params["vec_dim"]:
-                labels = labels[: params["vec_dim"]]
-            if len(labels) == params["vec_dim"] == 1:
-                labels = labels[0]
-            params["vec_labels"] = labels
+            params["vec_labels"] = self._channel_labels(params)
             params["_init_start_"] = False
             # Amortized-O(1) append via a geometrically-grown row buffer; was
             # np.concatenate of the full history each step (O(n^2)). Runtime-only
@@ -137,6 +137,17 @@ class ExportBlock(BaseBlock):
             except TypeError:
                 new_dim = 1
             _row = np.asarray(inputs[0], dtype=float)
+            dim = params.get("vec_dim", new_dim)
+            if new_dim != dim and 1 in (new_dim, dim) and _row.ndim <= 1:
+                # A scalar, such as a delay's initial value, holds for every channel.
+                if dim == 1:
+                    _old = np.reshape(params["vector"], (-1, 1))
+                    params["_export_buf_"] = params["vector"] = np.repeat(_old, new_dim, axis=1)
+                    params["_export_len_"] = len(_old)
+                    params["vec_dim"] = new_dim
+                    params["vec_labels"] = self._channel_labels(params)
+                else:
+                    _row, new_dim = np.full(dim, _row.item()), dim
             # If the per-sample dimension changed since init (e.g. the upstream
             # signal width varies mid-run), re-initialize instead of producing a
             # ragged buffer that breaks the (N, vec_dim) layout export_data() expects.

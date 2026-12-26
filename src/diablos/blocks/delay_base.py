@@ -47,9 +47,16 @@ class DelayBufferBlock(BaseBlock):
         if self._HOLD_LAST_ON_TIE and target_time >= time_buffer[-1]:
             return value_buffer[-1].copy()
 
-        # Request precedes the start of recorded history.
-        if target_time <= time_buffer[0]:
+        # Request precedes the start of recorded history. Exactly at the start,
+        # up to rounding, the first sample is due.
+        first = time_buffer[0]
+        if target_time < first - 1e-9 * (time_buffer[-1] - first):
             return np.atleast_1d(initial_value)
+        if target_time <= first:
+            if time_buffer[-1] == first:
+                return np.atleast_1d(initial_value)  # no time has passed yet
+            # The last of the samples recorded at that instant.
+            return value_buffer[bisect.bisect_right(time_buffer, first) - 1].copy()
 
         # Request at/after the most recent sample (tau == 0 -> passthrough).
         if target_time >= time_buffer[-1]:

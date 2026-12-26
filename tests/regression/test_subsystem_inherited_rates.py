@@ -731,10 +731,8 @@ class TestInterpreterRescuesAFailedCompiledRun:
         assert dsim.engine.get_compile_fallback_reason() is None
 
     @staticmethod
-    def _unresolvable_in_the_replay(nested):
-        """A FieldProbe whose position is a workspace variable, beside a recorded
-        signal. The solve does not need the probe; its replay handler cannot
-        read the variable, so the compiled run fails after recording samples."""
+    def _with_a_probe(nested):
+        """A FieldProbe whose position is a workspace variable, beside a recorded signal."""
         from diablos.core.diagram_builder import DiagramBuilder
 
         b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
@@ -761,12 +759,33 @@ class TestInterpreterRescuesAFailedCompiledRun:
         b.connect(f, 0, sp, 0)
         return b
 
-    def _load_unresolvable(self, tmp_path, nested):
-        dsim = _load(self._unresolvable_in_the_replay(nested), tmp_path)
+    def _load_failing_replay(self, tmp_path, monkeypatch, nested):
+        """The solve succeeds, then the probe's replay handler raises at the
+        third output point, after the Scopes recorded samples."""
+        from diablos.core.engine import replay_handlers
+
+        def fail(step, block, inputs, handler=replay_handlers.REPLAY_HANDLERS["Fieldprobe"]):
+            if step.t > 0.09:
+                raise ValueError("boom in p0")
+            return handler(step, block, inputs)
+
+        monkeypatch.setitem(replay_handlers.REPLAY_HANDLERS, "Fieldprobe", fail)
+        dsim = _load(self._with_a_probe(nested), tmp_path)
         dsim.workspace.variables["p0"] = 0.5
         if nested:
             _wrap(dsim, _by_fn(dsim, "DiscreteTranFn")[0])
         return dsim
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_workspace_variable_reaches_the_replay(self, qapp, tmp_path, nested):
+        """The replay read the variable's name and the whole run fell back."""
+        dsim = _load(self._with_a_probe(nested), tmp_path)
+        dsim.workspace.variables["p0"] = 0.5
+        if nested:
+            _wrap(dsim, _by_fn(dsim, "DiscreteTranFn")[0])
+        t, sig = _run(dsim, 1.0, 0.05)
+        assert dsim.engine.get_compile_fallback_reason() is None
+        np.testing.assert_allclose(sig["probe"], t, rtol=0, atol=1e-12)
 
     @staticmethod
     def _assert_rescued(dsim, t, sig, nested):
@@ -781,10 +800,10 @@ class TestInterpreterRescuesAFailedCompiledRun:
         assert "p0" in dsim.engine.get_compile_fallback_reason()
 
     @pytest.mark.parametrize("nested", [False, True])
-    def test_failure_in_the_replay_keeps_every_sample(self, qapp, tmp_path, nested):
+    def test_failure_in_the_replay_keeps_every_sample(self, qapp, tmp_path, monkeypatch, nested):
         """The replay had already overwritten the Scope histories, so the
         interpreter's traces came out one sample short and one step early."""
-        dsim = self._load_unresolvable(tmp_path, nested)
+        dsim = self._load_failing_replay(tmp_path, monkeypatch, nested)
         for _ in range(2):  # a second run starts from what the first one left
             t, sig = _run(dsim, 1.0, 0.05)
             self._assert_rescued(dsim, t, sig, nested)
@@ -795,10 +814,10 @@ class TestInterpreterRescuesAFailedCompiledRun:
         assert dsim.engine.get_compile_fallback_reason() is None  # not the old failure
 
     @pytest.mark.parametrize("nested", [False, True])
-    def test_batch_run_keeps_every_sample_and_the_reason(self, qapp, tmp_path, nested):
+    def test_batch_run_keeps_every_sample_and_the_reason(self, qapp, tmp_path, monkeypatch, nested):
         from diablos.core.analysis.resim import harvest_scope_signals
 
-        dsim = self._load_unresolvable(tmp_path, nested)
+        dsim = self._load_failing_replay(tmp_path, monkeypatch, nested)
         dsim.sim_time, dsim.sim_dt = 1.0, 0.05
         assert dsim.execution_init(ask=False), dsim.error_msg
         dsim.execution_batch(defer_plots=True)

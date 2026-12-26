@@ -6,9 +6,15 @@ two different tolerances (1e-9 in ZeroOrderHold/FirstOrderHold/RateTransition,
 guard against a non-positive period. Both now live here.
 """
 
+import numpy as np
 import pytest
 
-from diablos.blocks.input_helpers import SAMPLE_TIME_EPS, advance_sample_time, sample_due
+from diablos.blocks.input_helpers import (
+    SAMPLE_TIME_EPS,
+    advance_sample_time,
+    fit_channels,
+    sample_due,
+)
 
 
 @pytest.mark.unit
@@ -57,3 +63,28 @@ class TestAdvanceSampleTime:
         params = {}
         advance_sample_time(params, "_next_", 0.5, 0.1)
         assert params["_next_"] == pytest.approx(0.6)
+
+
+@pytest.mark.unit
+class TestFitChannels:
+    """One sample of a recorder against the channels recorded so far."""
+
+    @pytest.mark.parametrize(
+        "parts, widths, row, new_widths, columns",
+        [
+            ([[1.0, 2.0], [3.0]], [2, 1], [1, 2, 3], [2, 1], None),
+            # A scalar holds for every channel of its port.
+            ([[9.0], [3.0]], [2, 1], [9, 9, 3], [2, 1], None),
+            # A port that was a scalar becomes a vector.
+            ([[3.0], [1.0, 2.0]], [1, 1], [3, 1, 2], [1, 2], [0, 1, 1]),
+            ([[1.0, 2.0], [5.0, 6.0]], [1, 2], [1, 2, 5, 6], [2, 2], [0, 0, 1, 2]),
+            # Other widths are padded or cut.
+            ([[1.0, 2.0]], [3], [1, 2, 0], [3], None),
+            ([[1.0, 2.0, 3.0]], [2], [1, 2], [2], None),
+        ],
+    )
+    def test_cases(self, parts, widths, row, new_widths, columns):
+        out = fit_channels([np.array(p) for p in parts], widths)
+        assert out[0].tolist() == row
+        assert out[1] == new_widths
+        assert (None if out[2] is None else out[2].tolist()) == columns

@@ -90,7 +90,7 @@ class TestCompiledTransportDelay:
         dsim, data = _run(b, tmp_path, 2.0, 0.01)
         assert _diag(dsim)["backend"] == "scipy+hybrid"
         t, y = _trace(data, "y")
-        ref = np.where(t > 0.3 + 1e-9, np.sin(3.0 * (t - 0.3)), 0.5)
+        ref = np.where(t > 0.3 - 1e-9, np.sin(3.0 * (t - 0.3)), 0.5)
         assert np.max(np.abs(y - ref)) < 1e-9
 
     def test_a_delayed_step_jumps_at_its_shifted_edge(self, qapp, tmp_path):
@@ -134,7 +134,7 @@ class TestCompiledTransportDelay:
         sine.params["amplitude"] = 2.0
         assert dsim.run_tuning_simulation(2.0, 0.01)[0]
         t, y = _trace(harvest_scope_signals(dsim), "y")
-        ref = np.where(t > 0.3 + 1e-9, 2.0 * np.sin(3.0 * (t - 0.3)), 0.5)
+        ref = np.where(t > 0.3 - 1e-9, 2.0 * np.sin(3.0 * (t - 0.3)), 0.5)
         assert np.max(np.abs(y - ref)) < 1e-9
 
     def test_held_input_through_a_delay_integrates_exactly(self, qapp, tmp_path):
@@ -245,6 +245,142 @@ class TestCompiledTransportDelay:
         assert np.max(np.abs(y - np.interp(t, ts, ys))) < 5e-3
 
 
+def _chain(blocks, sim_time, sim_dt):
+    """Blocks ``(name, fn, params)`` in series into an Integrator and a Scope ``x``."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=sim_time, sim_dt=sim_dt)
+    last = None
+    for name, fn, params in [*blocks, ("x", "Integrator", {"init_conds": 0.0})]:
+        block = b.add_block(fn, 0, 0, name=name, params=params)
+        if last is not None:
+            b.connect(last, 0, block, 0)
+        last = block
+    sc = b.add_block("Scope", 0, 0, name="sc", params={"labels": "x"}, in_ports=1, out_ports=0)
+    b.connect(last, 0, sc, 0)
+    return b
+
+
+def _delay(name, tau):
+    return (name, "TransportDelay", {"delay_time": tau, "initial_value": 0.0})
+
+
+def _hold(name, ts=0.1):
+    return (name, "ZeroOrderHold", {"sampling_time": ts})
+
+
+def vector_chain(sim_time, sim_dt):
+    """[sin 3t, 2] -> delay 0.3 (0.5) -> delay 0.2 (0.7) -> Scope, and sin 3t -> delay 0.25."""
+    from diablos.core.diagram_builder import DiagramBuilder
+
+    b = DiagramBuilder(sim_time=sim_time, sim_dt=sim_dt)
+    sine = {"amplitude": 1.0, "omega": 3.0, "init_angle": 0.0}
+    s = b.add_block("Sine", 0, 0, name="s", params=sine)
+    c = b.add_block("Constant", 0, 0, name="c", params={"value": 2.0})
+    m = b.add_block("Mux", 0, 0, name="m", in_ports=2)
+    d1, d2, d3 = (
+        b.add_block(
+            "TransportDelay", 0, 0, name=n, params={"delay_time": tau, "initial_value": initial}
+        )
+        for n, tau, initial in (("d1", 0.3, 0.5), ("d2", 0.2, 0.7), ("d3", 0.25, 0.0))
+    )
+    two = b.add_block("Scope", 0, 0, name="v", params={"labels": "a, b"}, in_ports=1, out_ports=0)
+    one = b.add_block("Scope", 0, 0, name="w", params={"labels": "c"}, in_ports=1, out_ports=0)
+    b.connect(s, 0, m, 0)
+    b.connect(c, 0, m, 1)
+    for src, dst in ((m, d1), (d1, d2), (d2, two), (s, d3), (d3, one)):
+        b.connect(src, 0, dst, 0)
+    return b
+
+
+def vector_chain_exact(t):
+    start = np.where(t < 0.2 - 1e-9, 0.7, 0.5)
+    late = t > 0.5 - 1e-9
+    return {
+        "a": np.where(late, np.sin(3.0 * (t - 0.5)), start),
+        "b": np.where(late, 2.0, start),
+        "c": np.where(t > 0.25 - 1e-9, np.sin(3.0 * (t - 0.25)), 0.0),
+    }
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("solver", ["RK45", "LSODA"])
+@pytest.mark.parametrize("sim_dt", [0.01, 0.05])
+class TestDelayedJumps:
+    """A jump leaves a delay on a segment boundary, and is read from its later side."""
+
+    STEP = {"value": 1.0, "type": "up"}
+
+    def test_the_start_of_a_delay_through_a_second_one(self, qapp, tmp_path, solver, sim_dt):
+        """The first delay jumps from its initial value to 1 at 0.1."""
+        b = _chain(
+            [("u", "Constant", {"value": 1.0}), _delay("a", 0.1), _delay("b", 0.3)], 2, sim_dt
+        )
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, np.maximum(t - 0.4, 0.0), atol=1e-10)
+
+    def test_a_step_through_two_delays(self, qapp, tmp_path, solver, sim_dt):
+        """Off by 5.9e-3 (dt 0.05) and 1.1e-3 (dt 0.01) with a spline across the jump."""
+        b = _chain(
+            [("u", "Step", {**self.STEP, "delay": 0.6}), _delay("a", 0.07), _delay("b", 0.1)],
+            2,
+            sim_dt,
+        )
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, np.maximum(t - 0.77, 0.0), atol=1e-10)
+
+    def test_a_vector_through_two_delays(self, qapp, tmp_path, solver, sim_dt):
+        """The second delay records the first one's scalar initial value, then
+        its vector; a third delay keeps a scalar input next to them."""
+        _, data = _run(vector_chain(2.0, sim_dt), tmp_path, 2.0, sim_dt, solver=solver)
+        for label, exact in vector_chain_exact(np.ravel(data["timeline"])).items():
+            _, y = _trace(data, label)
+            np.testing.assert_allclose(y, exact, atol=1e-7, err_msg=label)
+
+    def test_a_corner_through_two_delays(self, qapp, tmp_path, solver, sim_dt):
+        ramp = ("u", "Ramp", {"slope": 1.0, "delay": 0.33})
+        b = _chain([ramp, _delay("a", 0.07), _delay("b", 0.11)], 2, sim_dt)
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, np.maximum(t - 0.51, 0.0) ** 2 / 2, atol=1e-9)
+
+    def test_a_sample_taken_when_a_step_arrives(self, qapp, tmp_path, solver, sim_dt):
+        b = _chain(
+            [("u", "Step", {**self.STEP, "delay": 0.3}), _delay("a", 0.1), _hold("z")], 2, sim_dt
+        )
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, np.maximum(t - 0.4, 0.0), atol=1e-10)
+
+    def test_a_sample_taken_when_a_sample_arrives(self, qapp, tmp_path, solver, sim_dt):
+        """x(2) = 0.01 (0 + 1 + ... + 18) = 1.71; reading one sample late gives 1.68."""
+        ramp = ("u", "Ramp", {"slope": 1.0, "delay": 0.0})
+        b = _chain([ramp, _hold("z1"), _delay("a", 0.1), _hold("z2")], 2, sim_dt)
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        assert x[-1] == pytest.approx(1.71, abs=1e-10)
+
+    def test_a_relay_switches_when_a_jump_arrives(self, qapp, tmp_path, solver, sim_dt):
+        """The relay's input jumps over its threshold at 0.7 without a crossing in between."""
+        relay = ("h", "Hysteresis", {"upper": 0.5, "lower": -0.5, "high": 1.0, "low": 0.0})
+        b = _chain(
+            [("u", "Step", {**self.STEP, "delay": 0.53}), _delay("a", 0.17), relay], 2, sim_dt
+        )
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, np.maximum(t - 0.7, 0.0), atol=1e-10)
+
+    def test_a_jump_onto_a_clip_level(self, qapp, tmp_path, solver, sim_dt):
+        clip = ("n", "Saturation", {"min": -0.5, "max": 0.5})
+        step = ("u", "Step", {"value": 0.5, "delay": 0.5, "type": "up"})
+        b = _chain([step, _delay("a", 0.33), clip, _delay("b", 0.27)], 2, sim_dt)
+        _, data = _run(b, tmp_path, 2.0, sim_dt, solver=solver)
+        t, x = _trace(data, "x")
+        np.testing.assert_allclose(x, 0.5 * np.maximum(t - 1.1, 0.0), atol=1e-9)
+
+
 @pytest.mark.regression
 class TestTransportDelayFallbacks:
     def test_fixed_step_keeps_the_interpreter(self, qapp, tmp_path):
@@ -299,6 +435,7 @@ class TestDelayHistory:
             h.value(0, 0.05)  # nothing integrated yet
         h.finish(sol)
         assert h.value(0, 0.07) == pytest.approx(0.0049, abs=1e-12)  # u = t^2, cubic-exact
+        assert h.value(0, 0.0) == pytest.approx(0.0, abs=1e-12)  # y(tau) = u(t0)
         with pytest.raises(CompiledDelayError):
             h.value(0, 0.15)
 

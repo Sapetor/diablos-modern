@@ -455,6 +455,45 @@ class TestRelayInputJumps:
         dsim, _ = _run(b, tmp_path, 1.0, 0.05)
         np.testing.assert_allclose(_scope_trace(dsim), dsim.engine.timeline, atol=1e-8)
 
+    @pytest.mark.parametrize("start", [-1.0, 1.0])
+    def test_a_relay_without_a_band_slides(self, qapp, tmp_path, start):
+        """z' = -sign(z) reaches 0 at t = 1 and stays; the relay chatters there."""
+        b = DiagramBuilder(sim_time=3.0, sim_dt=0.05)
+        no_band = {"upper": 0.0, "lower": 0.0, "high": 1.0, "low": -1.0}
+        relay = _add(b, "Hysteresis", "relay", no_band)
+        gain = _add(b, "Gain", "gain", {"gain": -1.0})
+        z = _add(b, "Integrator", "z", {"init_conds": start})
+        scope = _add(b, "Scope", "scope", {"labels": "z"}, in_ports=1, out_ports=0)
+        for src, dst in [(relay, gain), (gain, z), (z, relay), (z, scope)]:
+            b.connect(src, 0, dst, 0)
+        dsim, diagnostics = _run(b, tmp_path, 3.0, 0.05)
+        exact = start * np.maximum(1.0 - np.asarray(dsim.engine.timeline), 0.0)
+        np.testing.assert_allclose(_scope_trace(dsim), exact, atol=1e-8)
+        assert "chattering" in diagnostics["zero_crossing"]["guard_reason"]
+
+    @pytest.mark.parametrize(
+        "feedback, contradictory", [(-0.5, True), (-0.05, False), (0.5, False)]
+    )
+    def test_a_relay_that_contradicts_itself_is_reported(
+        self, qapp, tmp_path, caplog, feedback, contradictory
+    ):
+        """u = feedback * h with a band of +-0.1: h = 1 gives u = -0.5, which asks for
+        h = -1, which gives u = 0.5. Inside the band, or with u = 0.5 h, a mode fits."""
+        b = DiagramBuilder(sim_time=1.0, sim_dt=0.05)
+        band = {"upper": 0.1, "lower": -0.1, "high": 1.0, "low": -1.0}
+        relay = _add(b, "Hysteresis", "relay", band)
+        gain = _add(b, "Gain", "gain", {"gain": feedback})
+        y = _add(b, "Integrator", "y", {"init_conds": 0.0})
+        scope = _add(b, "Scope", "scope", {"labels": "y"}, in_ports=1, out_ports=0)
+        for src, dst in [(relay, gain), (gain, relay), (relay, y), (y, scope)]:
+            b.connect(src, 0, dst, 0)
+        with caplog.at_level("WARNING", logger="diablos.core.engine.zero_crossing"):
+            _dsim, diagnostics = _run(b, tmp_path, 1.0, 0.05)
+        reported = diagnostics["zero_crossing"]["contradictory_relays"]
+        assert list(reported.values()) == ([0.0] if contradictory else [])
+        found = [r for r in caplog.records if "drives its own input" in r.getMessage()]
+        assert len(found) == contradictory
+
     def test_relay_behind_a_relay_already_switched_at_t0(self, qapp, tmp_path):
         b = DiagramBuilder(sim_time=3.0, sim_dt=0.05)
         one = _add(b, "Constant", "one", {"value": 1.0})

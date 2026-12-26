@@ -331,7 +331,8 @@ Python without changing the numerics:
 
 Sampled blocks run as on the fast solver: integration stops at each sample
 instant, they update there and hold their output in between. A transport delay
-also runs as on the fast solver, with a stop at every multiple of the delay.
+also runs as on the fast solver, with a stop at every multiple of the delay and
+wherever a jump of the input leaves the delay.
 Algebraic loops are solved inside the script.
 
 Anything else — Noise, Hysteresis, MathFunction, RateLimiter, the PDE/Field
@@ -342,11 +343,9 @@ quietly computes something else. The same applies to a `Step` set to *impulse*
 block that cannot be sampled, to a transport delay under the fixed-step
 `Euler`/`RK4` settings, and to sampled blocks that feed each other when none of
 them delays its input (two ZeroOrderHolds in a loop). One such block that feeds
-itself exports with a warning: the script repeats the fast solver, which reads
-that feedback one sample late. A jump delayed exactly onto a sample
-instant, or passed through two transport delays, also gives a warning, because
-the fast solver is inaccurate there. The menu command shows warnings in a dialog
-after writing the file.
+itself exports with a warning: the block reads its own output from one sample
+earlier, in the app and in the script. The menu command shows warnings in a
+dialog after writing the file.
 
 ## Troubleshooting
 

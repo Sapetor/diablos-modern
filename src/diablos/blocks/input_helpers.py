@@ -432,3 +432,37 @@ def input_array(inputs: Dict[int, Any], port: int) -> Optional[np.ndarray]:
         return None
     arr = np.atleast_1d(np.asarray(value, dtype=float)).ravel()
     return arr if arr.size else None
+
+
+def fit_channels(parts, widths):
+    """Fit one sample of a recording sink to the channels it has recorded so far.
+
+    A signal can start as a scalar and become a vector: a TransportDelay reports
+    its scalar ``initial_value`` first, an Integrator its scalar ``init_conds``.
+    The scalar holds for every channel, so it fills all of them, also in the
+    samples already recorded. Any other change of width is padded with zeros or
+    truncated.
+
+    Args:
+        parts: One 1-D array per port, none of them empty.
+        widths: Channels per port so far (``[p.size for p in parts]`` at first).
+
+    Returns:
+        ``(row, widths, columns)``: the sample, the widths from now on, and,
+        when a port became wider, the index that rearranges the recorded
+        samples, ``recorded[:, columns]``; otherwise None.
+    """
+    new_widths = [p.size if w == 1 else w for p, w in zip(parts, widths)]
+    row = np.zeros(sum(new_widths))
+    start = 0
+    for part, width in zip(parts, new_widths):
+        n = width if part.size == 1 else min(part.size, width)
+        row[start : start + n] = part[:n]
+        start += width
+    if new_widths == list(widths):
+        return row, new_widths, None
+    columns, start = [], 0
+    for old, new in zip(widths, new_widths):
+        columns += [start] * new if old == 1 else range(start, start + old)
+        start += old
+    return row, new_widths, np.array(columns)

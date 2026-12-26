@@ -34,6 +34,15 @@ def _populated_export_block(values, str_name="default", fmt="npz"):
     return params
 
 
+@pytest.mark.unit
+def test_a_vector_that_starts_as_a_scalar_keeps_every_sample():
+    """The initial value of a delay, then its vector, then a scalar again."""
+    params = _populated_export_block([0.5, np.array([1.0, 2.0]), 7.0], str_name="a,b")
+    assert np.array_equal(params["vector"], [[0.5, 0.5], [1.0, 2.0], [7.0, 7.0]])
+    assert params["vec_dim"] == 2
+    assert params["vec_labels"] == ["a", "b"]
+
+
 class _StubBlock:
     """Minimal stand-in for a simulation block carrying Export params."""
 
