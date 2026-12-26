@@ -23,28 +23,25 @@ Python notebook, a script, or a classroom demonstration.
 
 ## Install
 
-**[Download DiaBloS Modern v1.2.0](https://github.com/Sapetor/diablos-modern/releases/tag/v1.2.0)**
+**[Download DiaBloS Modern v1.3.0](https://github.com/Sapetor/diablos-modern/releases/tag/v1.3.0)**
 
-[macOS · Apple Silicon](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-arm64.dmg) · [Windows · x64](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-windows-x64.zip) · [Linux · x86-64](https://github.com/Sapetor/diablos-modern/releases/download/v1.2.0/DiaBloS-1.2.0-linux-x86_64.tar.gz)
+[macOS · Apple Silicon](https://github.com/Sapetor/diablos-modern/releases/download/v1.3.0/DiaBloS-1.3.0-arm64.dmg) · [Windows · x64](https://github.com/Sapetor/diablos-modern/releases/download/v1.3.0/DiaBloS-1.3.0-windows-x64.zip) · [Linux · x86-64](https://github.com/Sapetor/diablos-modern/releases/download/v1.3.0/DiaBloS-1.3.0-linux-x86_64.tar.gz)
 
 The desktop apps include Python and are unsigned. See the [installation guide](docs/getting-started/installation.md)
 for platform instructions.
 
-**[What's new in v1.2.0](CHANGELOG.md)** · Sampled feedback now uses the current
-sample after a zero-order hold. If you used v1.1.0, rerun affected simulations
-to see the corrected timing.
+**[What's new in v1.3.0](CHANGELOG.md)** · Fixes Python and LaTeX exports that
+could carry code hidden in a diagram file, and Step blocks of type `down`,
+`pulse` and `constant` on the fast solver. Rerun simulations that used them.
 
 **Install with Python** · With Python 3.10+ and Git, run these commands in a virtual environment.
 
 ```bash
-python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
+python -m pip install "diablos-modern[gui] @ git+https://github.com/Sapetor/diablos-modern.git@v1.3.0"
 diablos
 ```
 
-### Preview on `main`
-
-For these features, use the [development checkout](#development) or replace
-`@v1.2.0` with `@main` in the install command.
+### New in v1.3.0
 
 - **Measure stability margins without rewiring.** Open [the digital PI loop](examples/discrete_pi_zoh.diablos), choose **Analysis → Linearize & Analyze**, then **Open feedback for margins**. At a 0.1 s sample period, expect about **37.1°** of phase margin. Switch back to **Analyze as wired** to inspect the closed-loop poles.
 - **Compare delayed steps.** The inspector measures settling from the command, even when the reference changes between recorded samples. Check the detected time in **Step at (s)**.
@@ -81,7 +78,7 @@ positive $K_p$. With $K_p=1$, the unit step approaches $1/1.2$.
 A reference of 8 therefore gives a limiting level of $8/1.2$, or about **6.67**.
 
 The comparison table reports the error at the **last recorded sample**.
-Version 1.2.0 measures settling from the first sample. A zero delay gives the same comparison on both versions.
+Settling is measured from the step command, which a zero delay puts at the first sample.
 
 </details>
 
@@ -106,7 +103,7 @@ The engine needs only NumPy and SciPy. The desktop install already includes it.
 For a notebook or CI environment without Qt, install the engine alone.
 
 ```bash
-python -m pip install "git+https://github.com/Sapetor/diablos-modern.git@v1.2.0"
+python -m pip install "git+https://github.com/Sapetor/diablos-modern.git@v1.3.0"
 ```
 
 This script loads the bundled example from the installation and reproduces the three readings above.
