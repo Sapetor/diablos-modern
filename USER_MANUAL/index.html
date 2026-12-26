@@ -4359,8 +4359,8 @@ literally:</p>
 <p>Abs, Constant, Demux, Display, Gain, Integrator, Mux, PID, Product, Ramp,
 Saturation, Scope, SgProd, Sine, StateSpace, Step, Sum, Terminator, TranFn</p>
 </blockquote>
-<p>plus the sampled-data blocks: ZeroOrderHold, DiscreteTranFn,
-DiscreteStateSpace, and TranFn / StateSpace / PID / Integrator / Deriv given a
+<p>plus the sampled-data blocks: ZeroOrderHold, FirstOrderHold, RateTransition
+(modes ZOH, Sample and Filter), DiscreteTranFn, DiscreteStateSpace, and TranFn / StateSpace / PID / Integrator / Deriv given a
 <code>sampling_time</code> (or inheriting one). The script runs them as the fast solver
 does: integration stops exactly at every sample instant, the blocks' difference
 equations update there (feeders first), and their outputs hold in between.
@@ -4393,8 +4393,9 @@ the offending blocks:</p>
   each other when none of them delays its input: such a loop has no defined
   update order</li>
 <li>a <code>TransportDelay</code> with a delay of zero or less, or under the fixed-step
-  <code>Euler</code> / <code>RK4</code> settings (both run on the interpreter), and
+  <code>Euler</code> / <code>RK4</code> settings (both run on the interpreter), and any
   <code>VariableTransportDelay</code></li>
+<li>a <code>RateTransition</code> in <code>Average</code> or <code>Linear</code> mode, which runs on the interpreter</li>
 <li>zero-crossing events: the script does not locate switching instants, so on
   a diagram with a Saturation or a Step inside a loop it agrees with the fast
   solver to solver tolerance rather than exactly</li>

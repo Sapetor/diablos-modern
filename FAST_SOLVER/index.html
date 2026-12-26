@@ -2634,8 +2634,12 @@ When a block needs the interpreter, the simulation reports the reason.</p>
 <li><strong>ZeroOrderHold</strong>, <strong>DiscreteTranFn</strong>, <strong>DiscreteStateSpace</strong>: sampled-data
     blocks with a resolved rate, on the <code>scipy+hybrid</code> backend (see
     Sampled-Data Blocks below).</li>
+<li><strong>FirstOrderHold</strong>, <strong>RateTransition</strong> (modes ZOH, Sample and Filter): the
+    same, at the rate of their own sample-time parameter.</li>
 <li><strong>TransportDelay</strong>: <code>y(t) = u(t - tau)</code> by the method of steps, on the
     <code>scipy+hybrid</code> backend (see Transport Delays below).</li>
+<li><strong>VariableTransportDelay</strong>: the same with a delay that is a signal, as long
+    as it stays above one time step.</li>
 </ul>
 <h3 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2891,10 +2895,16 @@ It also stops where a jump or a corner of the input leaves the delay, so a Step
 edge, a sampled signal or the start of another delay arrives at its exact time.
 The result has the adaptive solver's accuracy: on the PathSim platoon
 benchmark (<code>docs/BENCHMARK_PATHSIM.md</code>, S3) the 50-vehicle case went from
-1.8e-2 in 16 s on the interpreter to 2.4e-9 in 7.4 s. A delay of zero,
-<code>VariableTransportDelay</code> and the fixed-step <code>Euler</code>/<code>RK4</code> settings keep the
-interpreter, and the linearizer refuses a delay. The Python exporter writes the
-same scheme into the script and refuses the cases the interpreter keeps. Details:
+1.8e-2 in 16 s on the interpreter to 2.4e-9 in 7.4 s.</p>
+<p>A <code>VariableTransportDelay</code> runs the same way. Its segments follow the current
+value of the delay, and events locate the instants at which a jump of the input
+comes out.</p>
+<p>A delay of zero, a variable delay that falls below one time step and the
+fixed-step <code>Euler</code>/<code>RK4</code> settings keep the interpreter, and so does a variable
+delay with zero-crossing detection off. The linearizer replaces
+each delay with a <a href="../user-guide/analysis/#transport-delays">Padé approximation</a>.
+The Python exporter writes the same scheme into the script for a constant delay
+and refuses a variable one. Details:
 <a href="../SOLVER_SEMANTICS/#62-what-compiles">SOLVER_SEMANTICS.md, section 6.2</a>.</p>
 <h2 id="special-handling">Special Handling<a class="headerlink" href="#special-handling" title="Permanent link">&para;</a></h2>
 <h3 id="zero-state-systems-pure-algebraic">Zero-State Systems ("Pure Algebraic")<a class="headerlink" href="#zero-state-systems-pure-algebraic" title="Permanent link">&para;</a></h3>
@@ -2904,7 +2914,7 @@ same scheme into the script and refuses the cases the interpreter keeps. Details
 3.  Generating a time vector manually.
 4.  Executing the <strong>Replay Loop</strong> to compute all algebraic signals at each time step.</p>
 <h3 id="mixed-mode-fallback">Mixed Mode / Fallback<a class="headerlink" href="#mixed-mode-fallback" title="Permanent link">&para;</a></h3>
-<p>If a diagram contains unsupported blocks (e.g., custom scripted blocks, <code>PythonFunction</code>, or legacy blocks), the Engine automatically falls back to <strong>Interpreter Mode</strong>. The block that caused it is recorded and shown in the property panel — see <a href="../SOLVER_SEMANTICS/#63-why-a-run-fell-back-and-where-to-see-it">SOLVER_SEMANTICS.md</a>. This is slower but guarantees compatibility. <code>ZeroOrderHold</code>, <code>DiscreteTranFn</code>, <code>DiscreteStateSpace</code>, rated <code>TranFn</code>/<code>StateSpace</code>/<code>PID</code>/<code>Integrator</code>/<code>Derivative</code> and <code>TransportDelay</code> compile on the hybrid backend (see Sampled-Data Blocks and Transport Delays above); <code>FirstOrderHold</code> and <code>RateTransition</code> still force the fallback, as does <code>TransportDelay</code> under the fixed-step <code>Euler</code>/<code>RK4</code> settings.</p>
+<p>If a diagram contains unsupported blocks (e.g., custom scripted blocks, <code>PythonFunction</code>, or legacy blocks), the Engine automatically falls back to <strong>Interpreter Mode</strong>. The block that caused it is recorded and shown in the property panel — see <a href="../SOLVER_SEMANTICS/#63-why-a-run-fell-back-and-where-to-see-it">SOLVER_SEMANTICS.md</a>. This is slower but guarantees compatibility. <code>ZeroOrderHold</code>, <code>DiscreteTranFn</code>, <code>DiscreteStateSpace</code>, rated <code>TranFn</code>/<code>StateSpace</code>/<code>PID</code>/<code>Integrator</code>/<code>Derivative</code> and <code>TransportDelay</code> compile on the hybrid backend (see Sampled-Data Blocks and Transport Delays above); so do <code>FirstOrderHold</code>, <code>RateTransition</code> and <code>VariableTransportDelay</code>. <code>RateTransition</code> in <code>Average</code> or <code>Linear</code> mode still forces the fallback, as do the delays under the fixed-step <code>Euler</code>/<code>RK4</code> settings.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="solver-returned-no-states-empty-plot">"Solver returned no states" / Empty Plot<a class="headerlink" href="#solver-returned-no-states-empty-plot" title="Permanent link">&para;</a></h3>
 <ul>

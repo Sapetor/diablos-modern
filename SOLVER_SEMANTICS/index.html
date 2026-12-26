@@ -2815,11 +2815,14 @@ user's Subsystem keep <code>effective_sample_time = -1</code>
 stays unresolved; two or more sampled blocks that feed each other through
 direct-feedthrough blocks only (<code>system_compiler.sampled_cycle</code>), because no
 block of such a loop can update first and the compiled result would depend on
-the order in which the blocks are listed; and <code>FirstOrderHold</code> and <code>RateTransition</code>, which run every
-solver step with <code>sampling_time = -1</code> and sample on their own parameter
-(<code>input_sample_time</code>, <code>output_sample_time</code>): FOH outputs a ramp extrapolated
-between samples rather than a held value, and RateTransition's <code>Average</code> mode
-averages over solver steps, so neither has a held output to compile.</p>
+the order in which the blocks are listed; and a <code>RateTransition</code> in <code>Average</code>
+or <code>Linear</code> mode, whose output depends on the solver steps between two samples.</p>
+<p><code>FirstOrderHold</code> and <code>RateTransition</code> run every solver step with
+<code>sampling_time = -1</code> and sample on their own parameter (<code>input_sample_time</code>,
+<code>output_sample_time</code>). That parameter is their rate on the compiled path. FOH
+holds its last sample and slope and outputs the ramp between instants. With a
+<code>sampling_time</code> of their own on top of it, or a period that is not positive,
+they stay on the interpreter.</p>
 <hr />
 <h2 id="4-execution-order">4. Execution order<a class="headerlink" href="#4-execution-order" title="Permanent link">&para;</a></h2>
 <h3 id="41-initialization-both-paths">4.1 Initialization (both paths)<a class="headerlink" href="#41-initialization-both-paths" title="Permanent link">&para;</a></h3>
@@ -3105,7 +3108,7 @@ supported blocks by family.</p>
 <td>the reset is applied at a located edge, and these settings do not locate it.</td>
 </tr>
 <tr>
-<td><code>FirstOrderHold</code>, <code>RateTransition</code>, and any rated block outside <code>ZeroOrderHold</code> / <code>DiscreteTranFn</code> / <code>DiscreteStateSpace</code> / <code>TranFn</code> / <code>StateSpace</code> / <code>PID</code> / <code>Integrator</code> / <code>Derivative</code> and the four clocked stochastic blocks</td>
+<td><code>RateTransition</code> in <code>Average</code> or <code>Linear</code> mode; <code>FirstOrderHold</code> or <code>RateTransition</code> with a <code>sampling_time</code> as well; and any rated block outside <code>ZeroOrderHold</code> / <code>FirstOrderHold</code> / <code>RateTransition</code> / <code>DiscreteTranFn</code> / <code>DiscreteStateSpace</code> / <code>TranFn</code> / <code>StateSpace</code> / <code>PID</code> / <code>Integrator</code> / <code>Derivative</code> and the four clocked stochastic blocks</td>
 <td>no held output to compile; section 3.</td>
 </tr>
 <tr>
@@ -3113,8 +3116,12 @@ supported blocks by family.</p>
 <td>a zero delay would read its own unrecorded input; the fixed-step settings keep the interpreter, whose buffer is already a fixed-step scheme.</td>
 </tr>
 <tr>
-<td><code>VariableTransportDelay</code></td>
-<td>its delay is a signal, so the breakpoints below cannot be known in advance.</td>
+<td><code>VariableTransportDelay</code> with detection off, or under <code>Euler</code> / <code>RK4</code></td>
+<td>the jumps of its input come out at located instants.</td>
+</tr>
+<tr>
+<td><code>VariableTransportDelay</code> whose delay falls below one time step</td>
+<td>the segments below would become shorter than the output step. This shows only during the run, which then restarts on the interpreter.</td>
 </tr>
 <tr>
 <td>anything with no <code>@kernel</code> builder</td>
@@ -3153,6 +3160,19 @@ value before the jump, so its RHS has no jump inside the step. The interpreter's
 interpolates linearly between fixed steps, which is first order: on
 <code>x' = -x(t - 1)</code> it is 6e-3 off at <code>dt = 0.01</code>, the compiled path 1e-9
 (<code>tests/regression/test_compiled_transport_delay.py</code>).</p>
+<p><strong><code>VariableTransportDelay</code></strong> reads <code>t - tau(t)</code> with <code>tau</code> from a signal, so its
+breakpoints are not known in advance. Each segment gets an end estimated from
+the current delay and its trend, and is repeated with an earlier end if a read
+passes the recorded history. The jumps of the input split the history into
+pieces; the block reads one piece at a time, and an event locates the instant at
+which <code>t - tau(t)</code> reaches the next one. This needs zero-crossing detection; a
+delay that jumps moves to its new piece at that instant
+(<code>tests/regression/test_solver_agreement.py</code>).</p>
+<p><strong>Edges of sources.</strong> The instants at which a <code>Step</code>, a pulse train, a <code>Ramp</code>, a
+square, triangle or sawtooth wave and a <code>PRBS</code> change are known. The segmented
+solve ends one segment just before such an instant and starts the next one
+behind it. A step of the solver across the edge would already move the states a
+little before it, which gave false events in blocks behind a filter at rest.</p>
 <h3 id="63-why-a-run-fell-back-and-where-to-see-it">6.3 Why a run fell back, and where to see it<a class="headerlink" href="#63-why-a-run-fell-back-and-where-to-see-it" title="Permanent link">&para;</a></h3>
 <p><code>check_compilability</code> records the first blocking block on
 <code>SystemCompiler.last_incompatibility</code>, formatted
@@ -3525,8 +3545,9 @@ the built-in defaults.)</p>
 <li><strong>Sampled linearization</strong> requires a single clock. The continuous ODE
   Jacobian alone would freeze the controller. With <code>sampled=True</code> the
   <a href="../user-guide/analysis/#linearization">linearizer</a> differentiates a
-  complete transition with controller memory and plant states. Neither
-  mode supports transport delays.</li>
+  complete transition with controller memory and plant states. It refuses
+  transport delays. The continuous model replaces each delay with a Padé
+  approximation (<code>src/diablos/core/analysis/pade.py</code>), order 4 by default.</li>
 <li><strong>One segment per <code>tau</code>.</strong> A compiled <code>TransportDelay</code> splits the solve at
   every <code>k * tau</code>, so a 1 ms delay over 10 s is 10^4 <code>solve_ivp</code> calls. Jumps
   that circulate in a loop with several delays multiply; after 20 000 of them the
