@@ -360,6 +360,8 @@ class BloxExporter:
             return f"  \\bXComp*[{dist}]{{{nid}}}{{{prev_node}}}"
 
         # General case: map port signs to blox compass anchors w, s, n, e.
+        # A diagram file can hold a list here, with any text in it: keep signs only.
+        sign_str = [s if s in ("+", "-") else "" for s in sign_str]
         w_sign = sign_str[0] if len(sign_str) > 0 else "+"
         s_sign = sign_str[1] if len(sign_str) > 1 else ""
         n_sign = sign_str[2] if len(sign_str) > 2 else ""

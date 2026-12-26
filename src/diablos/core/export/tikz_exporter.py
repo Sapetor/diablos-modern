@@ -931,7 +931,7 @@ class TikZExporter:
 
     def _nid_or(self, name):
         block = self._resolve_block(name)
-        return self._nid(block) if block else name
+        return self._nid(block) if block else _sanitize_node_id(name)
 
     def _branch_dot_nodes(self):
         """``\\node[branch]`` for every fanned-out port, on its outgoing wire."""

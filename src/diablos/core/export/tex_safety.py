@@ -94,6 +94,8 @@ SAFE_MATH_ENVIRONMENTS = frozenset(
 )  # fmt: skip
 
 _CONTROL_WORD_RE = re.compile(r"\\([a-zA-Z]+)")
+_BEGIN_END_RE = re.compile(r"\\(?:begin|end)(?![a-zA-Z])")
+_CONTROL_SYMBOL_RE = re.compile(r"\\[^a-zA-Z]")
 _ENVIRONMENT_RE = re.compile(r"\\(?:begin|end)\s*\{\s*([^}]*?)\s*\}")
 
 
@@ -105,8 +107,12 @@ def math_body_is_safe(body: str) -> bool:
     and keeps going), and may not use TeX's ``^^`` character notation, which
     spells any byte -- including a backslash -- without writing it. Then every
     control word must be in :data:`SAFE_MATH_COMMANDS` and every environment in
-    :data:`SAFE_MATH_ENVIRONMENTS`.
+    :data:`SAFE_MATH_ENVIRONMENTS`. A comment sign is refused as well: it hides
+    the rest of its line from TeX but not from these checks, so a
+    ``\begin%`` followed by a newline would open an environment unseen.
     """
+    if "%" in _CONTROL_SYMBOL_RE.sub("", body):
+        return False
     if "$" in body or "^^" in body:
         return False
     depth = 0
@@ -121,4 +127,7 @@ def math_body_is_safe(body: str) -> bool:
         return False
     if any(cmd not in SAFE_MATH_COMMANDS for cmd in _CONTROL_WORD_RE.findall(body)):
         return False
-    return all(env in SAFE_MATH_ENVIRONMENTS for env in _ENVIRONMENT_RE.findall(body))
+    environments = _ENVIRONMENT_RE.findall(body)
+    if len(environments) != len(_BEGIN_END_RE.findall(body)):
+        return False
+    return all(env in SAFE_MATH_ENVIRONMENTS for env in environments)

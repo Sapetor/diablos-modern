@@ -6,6 +6,8 @@ Uses the same SimpleNamespace mock pattern as test_tikz_exporter.py.
 
 from types import SimpleNamespace
 
+import pytest
+
 from diablos.core.export.blox_exporter import BloxExporter
 
 
@@ -214,3 +216,14 @@ class TestBloxExport:
         info = exporter.get_info()
         assert info["block_count"] == 5
         assert info["connection_count"] == 5
+
+
+@pytest.mark.parametrize("n_ports", [1, 2, 3, 4])
+def test_sum_signs_from_a_file_are_never_tex(n_ports):
+    """A file can hold a list of any strings where a string of signs belongs."""
+    blocks, lines = simple_feedback_diagram()
+    (total,) = [b for b in blocks if b.block_fn == "Sum"]
+    total.params["sign"] = [r"\immediate\write18{touch x}"] * n_ports
+    source = BloxExporter(blocks, lines).export()
+    assert "bXCompSum" in source
+    assert "write18" not in source

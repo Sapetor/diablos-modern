@@ -27,6 +27,11 @@ class TestBlocklistBypassesAreRejected:
             r"^^5cinput{x}",  # ^^5c is a backslash
             r"\begin{filecontents}{evil.tex}x\end{filecontents}",  # writes a file
             r"\begin{ filecontents* }x\end{filecontents*}",
+            "\\begin%\n{filecontents}{evil.tex}x\\end%\n{filecontents}",  # comment hides it
+            r"\begin\relax{filecontents}",
+            r"\begin x",  # no braces, so no name to check
+            r"x % the rest of the line, closing brace included",
+            r"a \\% b",  # a line break, then a comment
             r"\immediate\write18{echo pwned}",
             r"\input{x}",
             r"\newcommand{\x}{y}",
@@ -56,6 +61,7 @@ class TestRealLabelsPass:
             r"\hat{\theta}(t)",
             r"e^{-\tau s}",
             r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+            r"50\%",
             r"\mathbf{u}_{\mathrm{ref}}",
             r"\sum_{i=1}^{N} \alpha_i \, y_i",
             r"\left\lVert \tilde{x} \right\rVert \le \varepsilon",
