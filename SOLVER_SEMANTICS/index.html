@@ -2799,7 +2799,9 @@ cannot switch it. The update calls the block's own <code>execute()</code> on a r
 the samples equal the interpreter's; the holder's params carry the same
 <code>dtime = Ts</code> the interpreter stamps (step 5 above), and an
 <code>output_is_post_update</code> block (<code>Integrator</code>) holds its <code>output_only</code> value
-taken before the advance, as <code>stamp_held_outputs</code> does.</p>
+taken before the advance, as <code>stamp_held_outputs</code> does. A sampled <code>Integrator</code>
+takes one step per sample. Its input is held over the sample, so the four
+stages of <code>RK4</code> are equal and the block uses the Euler step.</p>
 <p>Under a fixed-step solver (<code>Euler</code>/<code>RK4</code> in Simulation settings) the same
 holders run on the output grid plus every sample instant
 (<code>zero_crossing.solve_fixed_step_with_breakpoints</code>): an instant between grid
@@ -2880,8 +2882,18 @@ only as an input ordering that it then re-sorts (4.3).</p>
    input is produced later in the step latched the old sample and acted one
    full period late (fixed 2026-10-10,
    <code>tests/regression/test_sampled_loop_delay.py</code>). When holding stalls every
-   block, the loop is algebraic through the producer, and the hold is dropped
-   for the rest of the step.</li>
+   block, the loop is algebraic through the producer. The hold is then dropped
+   for the blocks that lead back to the producer, which read its previous
+   value; other consumers still wait. A <code>ZeroOrderHold</code> in
+   <code>z = r - k z</code> therefore gives <code>z[k] = r[k] - k z[k-1]</code>, as on the compiled
+   path, and execution init applies the same rule at <code>t = 0</code>
+   (<code>tests/regression/test_sampled_loops_both_solvers.py</code>).
+   Two kinds of block publish an output from their state although their
+   <code>execute()</code> has no output-only mode: a clocked <code>NetworkChannel</code> whose packets
+   all take a positive time, and a user block with states and
+   <code>direct_feedthrough = False</code> in a loop with a sampled block. The engine reads
+   that output from a trial <code>execute()</code> on a copy of the block's parameters
+   (<code>SimulationEngine._state_output</code>).</li>
 <li><strong>Algebraic loops</strong> (section 4.4) run as units: their members are skipped
    by the per-block passes, and each loop is solved once all its members have
    their inputs from outside the loop.</li>
@@ -3126,13 +3138,18 @@ equation, and the RHS at <code>t</code> reads the delay's input at <code>t - tau
 <code>k * tau</code> is a breakpoint of the segmented solve: no segment is longer than
 the shortest delay, <code>t - tau</code> always falls into a finished segment, and each
 discontinuity a delay carries forward from <code>t0</code> lands on a segment boundary.
+A jump or a corner in a delayed input at any other time (a Step edge, a sample
+instant, the start of another delay) becomes a breakpoint too, at the time it
+leaves the delay. The solver finds it by comparing the recorded input on both
+sides of each segment boundary. Jumps in the second derivative are not
+compared, which leaves an error of about 1e-7 at <code>dt = 0.05</code>.
 After each segment, before the updates at its end, the diagram is evaluated on
 the solver's dense output (accepted steps only, nodes at most <code>dt / 3</code> apart)
 and the delayed inputs are stored as a cubic spline; the delay block is a
-source that reads it. Before <code>t0 + tau</code> the block reports <code>initial_value</code>, as
-the interpreted block does. On a boundary the read is right-continuous, except
-that a segment exactly <code>tau</code> long reads the left value of its own start at its
-last stage, so its RHS has no jump inside the step. The interpreter's buffer
+source that reads it. Before <code>t0 + tau</code> the block reports <code>initial_value</code>, and
+from <code>t0 + tau</code> on the delayed input, on both solvers. On a boundary the read is
+right-continuous, except at the end of the running segment, where it takes the
+value before the jump, so its RHS has no jump inside the step. The interpreter's buffer
 interpolates linearly between fixed steps, which is first order: on
 <code>x' = -x(t - 1)</code> it is 6e-3 off at <code>dt = 0.01</code>, the compiled path 1e-9
 (<code>tests/regression/test_compiled_transport_delay.py</code>).</p>
@@ -3196,11 +3213,18 @@ the semantics in brief:</p>
   start, where scipy counts it as an active event and re-locates the same root.
   The returned <code>(t, y)</code> is exactly the array a single <code>solve_ivp</code> call would
   have produced.</li>
+<li><strong>Signals that rest on a corner.</strong> A clip limit or a zero that a signal
+  reaches and stays on exactly (a <code>Constant 0.5</code> into a limit of 0.5, a Step
+  from 0 into an <code>Abs</code>) counts as one side of the corner, so it does not fire
+  the same event again after each restart.</li>
 <li><strong>Jumps.</strong> A <code>Step</code> edge, a relay flip or a sample instant can carry another
   relay's input over its threshold without a crossing. After each located event
   and each sample instant the relays that did not fire are compared with their
   present inputs (<code>settle_latches</code>, through the <code>on_jump</code> hooks), repeatedly
-  when relays feed each other.</li>
+  when relays feed each other. A relay whose own switch moves its input back
+  over the other threshold, with no state in between, has no consistent mode.
+  The run keeps the last mode tried, logs a warning that names the block, and
+  marks the event summary with "contradictory relay".</li>
 <li><strong>Step cap.</strong> <code>solve_ivp</code> only compares event signs at accepted step ends, so
   a state-dependent guard can cross and return inside one large step. Whenever
   any registered event is non-monotonic the step is capped at the output <code>dt</code>.
@@ -3504,7 +3528,9 @@ the built-in defaults.)</p>
   complete transition with controller memory and plant states. Neither
   mode supports transport delays.</li>
 <li><strong>One segment per <code>tau</code>.</strong> A compiled <code>TransportDelay</code> splits the solve at
-  every <code>k * tau</code>, so a 1 ms delay over 10 s is 10^4 <code>solve_ivp</code> calls, and a
+  every <code>k * tau</code>, so a 1 ms delay over 10 s is 10^4 <code>solve_ivp</code> calls. Jumps
+  that circulate in a loop with several delays multiply; after 20 000 of them the
+  solver logs a warning and stops adding breakpoints for later ones. A
   zero-crossing guard trip in a diagram with delays ends the compiled run (the
   fixed-step tail records no delay history) and the interpreter takes over.</li>
 <li><strong>One <code>solve_ivp</code> call per sample interval.</strong> A fast rate over a long span

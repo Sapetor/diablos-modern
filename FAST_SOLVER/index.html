@@ -2801,6 +2801,9 @@ At a state reset this happens twice, with the value before the reset and with
 the value after it. A sawtooth that is reset exactly when it reaches <code>upper</code>
 switches the relay to high, and then to low if the reset value is at or below
 <code>lower</code>. An output point at the instant of a reset shows the relay before it.</p>
+<p>A relay that feeds its own input without a state in between has no consistent
+mode when each switch moves the input past the other threshold. The solver logs
+a warning that names the block and keeps the last mode it tried.</p>
 <h3 id="the-chattering-guard">The chattering guard<a class="headerlink" href="#the-chattering-guard" title="Permanent link">&para;</a></h3>
 <p>A relay in sliding mode switches infinitely often in finite time; each restart
 then lands on the previous one and the run never reaches <code>t_end</code>. Two bounds
@@ -2884,6 +2887,8 @@ interpreter's fixed step. Details: <a href="../SOLVER_SEMANTICS/#3-sample-times-
 stops at every <code>k * tau</code>, so inside each segment the delayed input comes from
 a part of the trajectory that is already integrated; after each segment the
 delayed inputs are recorded from the solver's dense output as a cubic spline.
+It also stops where a jump or a corner of the input leaves the delay, so a Step
+edge, a sampled signal or the start of another delay arrives at its exact time.
 The result has the adaptive solver's accuracy: on the PathSim platoon
 benchmark (<code>docs/BENCHMARK_PATHSIM.md</code>, S3) the 50-vehicle case went from
 1.8e-2 in 16 s on the interpreter to 2.4e-9 in 7.4 s. A delay of zero,
