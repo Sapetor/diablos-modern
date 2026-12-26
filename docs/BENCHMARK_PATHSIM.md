@@ -192,9 +192,9 @@ gives it as a menu action with ensemble plots.
   2.4e-5 in 44 s on the interpreter and 1.9e-13 in 1.8 s for PathSim.
   Rated continuous blocks (TranFn/PID/Integrator with `sampling_time > 0`)
   and diagrams with algebraic loops compile too, and loops linearize.
-  Remaining engine gaps: FirstOrderHold, RateTransition and
-  VariableTransportDelay still fall back to the interpreter, and
-  TransportDelay does under the fixed-step Euler/RK4 settings
+  FirstOrderHold, RateTransition and VariableTransportDelay compile since
+  2026-12-26. Remaining engine gaps: RateTransition in Average or Linear mode,
+  and delays under the fixed-step Euler/RK4 settings, run on the interpreter
   (`tasks/hybrid_compiled_path.md`).
 
 ## Reproducing

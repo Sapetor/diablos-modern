@@ -537,7 +537,7 @@ class TestCompileFallbackReason:
         engine = self._engine([foh])
         assert engine.check_compilability([foh]) is False
         reason = engine.get_compile_fallback_reason()
-        assert foh.name in reason and "no sampled kernel" in reason
+        assert foh.name in reason and "on top of its own sample clock" in reason
 
     def test_a_sampled_block_compiles_except_for_the_linearizer(self, qapp):
         from diablos.blocks.zero_order_hold import ZeroOrderHoldBlock
@@ -581,9 +581,29 @@ class TestCompileFallbackReason:
         assert "positive sample_time" in engine.get_compile_fallback_reason()
 
     def test_an_uncompilable_block_says_so(self, qapp):
+        from diablos.blocks.xygraph import XYGraphBlock
+
+        plot = _block(XYGraphBlock, "XYGraph", 0, 2, 0)
+        engine = self._engine([plot])
+        assert engine.check_compilability([plot]) is False
+        assert "no compiled kernel" in engine.get_compile_fallback_reason()
+
+    @pytest.mark.parametrize("mode, compiles", [("ZOH", True), ("Linear", False)])
+    def test_a_rate_transition_compiles_unless_it_reads_between_samples(self, qapp, mode, compiles):
+        from diablos.blocks.rate_transition import RateTransitionBlock
+
+        block = _block(RateTransitionBlock, "RateTransition", 1, 1, 1, transition_mode=mode)
+        engine = self._engine([block])
+        assert engine.check_compilability([block]) is compiles
+        if not compiles:
+            assert "at every solver step" in engine.get_compile_fallback_reason()
+
+    def test_a_variable_delay_needs_zero_crossing_detection(self, qapp):
         from diablos.blocks.variable_transport_delay import VariableTransportDelayBlock
 
         delay = _block(VariableTransportDelayBlock, "VariableTransportDelay", 0, 2, 1)
         engine = self._engine([delay])
+        assert engine.check_compilability([delay]) is True
+        engine.zero_crossing = False
         assert engine.check_compilability([delay]) is False
-        assert "no compiled kernel" in engine.get_compile_fallback_reason()
+        assert "zero-crossing" in engine.get_compile_fallback_reason()

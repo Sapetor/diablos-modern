@@ -57,6 +57,7 @@ root, so :class:`_Latches` derives every latch again from its input there.
 
 import logging
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -111,6 +112,18 @@ class StateResetError(RuntimeError):
         self.block = block
 
 
+class SegmentTooLongError(RuntimeError):
+    """The RHS cannot be evaluated this far past the segment's start.
+
+    ``t_reached`` is the time of the failed evaluation. The solver repeats the
+    segment with an earlier end.
+    """
+
+    def __init__(self, message: str, t_reached: float):
+        super().__init__(message)
+        self.t_reached = float(t_reached)
+
+
 class StateResetAccumulationError(StateResetError):
     """Infinitely many state resets in finite time (Zeno behaviour)."""
 
@@ -158,6 +171,12 @@ class EventSpec:
             errors in ``func`` or ``on_event`` stop the run.
         feedback: Only read for ``state_reset``. False when the trigger does not
             depend on the block it resets, so the resets cannot accumulate.
+        edges: ``(first, period)`` of an event whose instants are known in
+            advance, ``first + k * period`` (``period`` None: only ``first``).
+            The driver then ends a segment just before each instant instead of
+            searching for a root of ``func``. No solver step contains the jump,
+            so it cannot leak into the states before it: a filter at rest that
+            seemed to move made a kink behind it fire again and again.
     """
 
     block: str
@@ -170,6 +189,24 @@ class EventSpec:
     monotonic: bool = False
     state_reset: bool = False
     feedback: bool = True
+    edges: Optional[Tuple[float, Optional[float]]] = None
+
+    def next_edge(self, t: float) -> Tuple[float, float, float]:
+        """``(edge, switched, before)`` for the first of ``edges`` after ``t``.
+
+        The signal has its new value from ``switched`` on at the latest, and still
+        the old one at ``before``. A periodic source switches up to 1e-9 periods
+        early, so that a grid point that rounds to just below an edge is after it.
+        """
+        if self.edges is None:
+            return np.inf, np.inf, np.inf
+        edge, period = self.edges
+        if period is None:
+            return (edge, edge, edge - 4.0 * np.spacing(abs(edge))) if edge > t else (np.inf,) * 3
+        early = 1e-9 * period
+        k = np.floor((t - edge) / period + 2e-9) + 1.0
+        edge += k * period
+        return edge, edge - early, edge - 2.0 * early
 
     @property
     def name(self) -> str:
@@ -328,6 +365,14 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
     # again and again at the start of the segment. Zero therefore belongs to
     # the "not positive" side. Not so for a relay, which switches on reaching
     # its threshold, and for a time edge, which nothing rests on.
+    if spec.edges is not None:
+
+        def _event(t, y):
+            return 1.0  # the driver stops at the edges itself
+
+        _event.terminal, _event.direction = True, 0.0
+        return _event
+
     zero_is_below = spec.state_reset or (spec.on_event is None and not spec.monotonic)
 
     def _event(t, y, _spec=spec, _cache=cache):
@@ -336,6 +381,8 @@ def _make_event_callable(spec: EventSpec, cache: _SignalCache):
             if value == 0.0 and zero_is_below:
                 return -np.finfo(float).tiny
             return value
+        except SegmentTooLongError:
+            raise  # the driver repeats the segment with an earlier end
         except Exception as e:  # noqa: BLE001 - an event must never break a solve
             if _spec.state_reset:
                 raise _reset_failure(_spec, t, e) from e
@@ -789,6 +836,7 @@ def solve_with_events(
     breakpoints=None,
     on_breakpoint=None,
     on_segment_end=None,
+    segment_limit=None,
 ) -> EventSolveResult:
     """Integrate ``model_func`` with terminal zero-crossing events.
 
@@ -861,6 +909,10 @@ def solve_with_events(
             ``diablos.core.engine.compiled_delays``); ``sol`` carries dense output
             (requested only when this hook is given). The returned times become
             further breakpoints.
+        segment_limit: ``(signals) -> t`` where the next segment has to end at
+            the latest (a variable delay's recorded history), from the signals at
+            its start. When it comes before the next breakpoint, it becomes one. An RHS that
+            raises :class:`SegmentTooLongError` shortens the segment further.
 
     Returns:
         EventSolveResult
@@ -978,6 +1030,10 @@ def solve_with_events(
             bp_i += 1
         if loop.idx >= n_points:
             break
+        if segment_limit is not None:
+            t_limit = float(segment_limit(cache.signals(loop.t_start, loop.y_start)))
+            if t_limit < (bps[bp_i] if bp_i < bps.size else tf):
+                bps = _with_breakpoint(bps, t_limit, loop.t_start, tf, t_eval, min_separation)
         seg_end = min(tf, float(bps[bp_i])) if bp_i < bps.size else tf
         at_breakpoint = bp_i < bps.size and seg_end == bps[bp_i]
 
@@ -996,7 +1052,17 @@ def solve_with_events(
                 event_callables,
                 at_breakpoint,
                 dense_output=on_segment_end is not None,
+                specs=specs,
+                min_separation=min_separation,
             )
+        except SegmentTooLongError as e:
+            t_end = loop.t_start + 0.8 * (min(e.t_reached, seg_end) - loop.t_start)
+            shorter = _with_breakpoint(bps, t_end, loop.t_start, tf, t_eval, min_separation)
+            if shorter is bps:
+                raise
+            bps = shorter
+            cache.invalidate()
+            continue
         except ValueError as e:
             if resets:
                 resets.check_unlocatable(loop.last_event_t, e)
@@ -1020,7 +1086,10 @@ def solve_with_events(
                 if seg_end < tf:
                     continue
             # Reached t_end with no further event: every remaining grid point
-            # was produced by this segment.
+            # was produced by this segment. A jump exactly at t_end has no root
+            # after it, but shows in the last output.
+            if not at_breakpoint and latches.settle(tf, np.asarray(sol.y, dtype=float)[:, -1]):
+                result.mode_history.append((tf, _snapshot_modes(mode_states)))
             result.status = 0
             break
 
@@ -1078,7 +1147,8 @@ def solve_with_events(
         else:
             finish_segment(sol, t_event)
             _apply_discrete_updates(fired, t_event, y_event, cache)
-        _record_event(result, mode_states, t_event, fired)
+        t_modes = t_event if resets and due else _output_instant(result, t_event, min_separation)
+        _record_event(result, mode_states, t_event, fired, t_modes)
         _update_chatter_guard(result, loop, t_event, fired, min_separation, max_events)
         loop.t_start, loop.y_start = _restart_point(model_func, t_event, y_event, nudge, t_restart)
         cache.invalidate()
@@ -1091,7 +1161,7 @@ def solve_with_events(
             flipped = [] if sample_due else latches.settle(loop.t_start, loop.y_start, fired)
             if flipped:
                 result.event_log[-1][1].extend(spec.name for spec in flipped)
-                result.mode_history[-1] = (float(t_event), _snapshot_modes(mode_states))
+                result.mode_history[-1] = (t_modes, _snapshot_modes(mode_states))
         else:
             loop.y_start, applied = resets.settle(
                 after, loop.t_start, loop.y_start, () if due else switched
@@ -1109,7 +1179,7 @@ def solve_with_events(
             if flipped_by_reset or any(not s.state_reset for s in applied):
                 # The outputs up to fill_to are from before the reset.
                 result.mode_history[-1] = (float(t_event), modes_before_reset)
-                t_modes = float(np.nextafter(fill_to, np.inf)) if was_reset else float(t_event)
+                t_modes = float(np.nextafter(fill_to, np.inf)) if was_reset else t_modes
                 result.mode_history.append((t_modes, _snapshot_modes(mode_states)))
             if was_reset:
                 resets.check_accumulation(t_event, before, fired, loop.t_start, loop.y_start)
@@ -1171,7 +1241,7 @@ def _step_cap(max_step, specs: List[EventSpec]) -> float:
     """
     step_cap = np.inf
     if max_step and np.isfinite(max_step) and max_step > 0:
-        if any(not spec.monotonic for spec in specs):
+        if any(not spec.monotonic and spec.edges is None for spec in specs):
             step_cap = float(max_step)
     return step_cap
 
@@ -1238,6 +1308,8 @@ def _run_segment(
     event_callables,
     at_breakpoint: bool = False,
     dense_output: bool = False,
+    specs=(),
+    min_separation: float = 0.0,
 ):
     """One ``solve_ivp`` call from ``loop.t_start`` towards ``seg_end``.
 
@@ -1251,25 +1323,59 @@ def _run_segment(
     ``result``, and returns the raw scipy result so the caller can tell a
     finished run from a terminal event.  With events switched off (after a
     guard trip) the call is a plain, uncapped ``solve_ivp``.
+
+    When a known edge (``EventSpec.edges``) comes first, the solver stops just
+    before it and the result reports the edge as a located event.
     """
+    edges = [spec.next_edge(loop.t_start) for spec in specs] if loop.events_active else []
+    edge, switched, before = min(edges, default=(np.inf,) * 3)
+    to_edge = switched <= seg_end
+    if to_edge:
+        at_breakpoint = False
+        seg_end = max(before, loop.t_start)
+        if seg_end - loop.t_start <= min_separation:
+            sol = SimpleNamespace(success=True, status=0, t=[], y=[], y_end=loop.y_start)
+            sol.sol = SimpleNamespace(ts=np.array([loop.t_start]))
+            return _at_edge(sol, model_func, edges, edge, loop.t_start, t_eval, loop, result)
     hi = int(np.searchsorted(t_eval, seg_end, side="right"))
     seg_eval = t_eval[loop.idx : hi]
     n_grid = int(seg_eval.size)
-    if at_breakpoint and (n_grid == 0 or seg_eval[-1] < seg_end):
+    if (at_breakpoint or to_edge) and (n_grid == 0 or seg_eval[-1] < seg_end):
         seg_eval = np.append(seg_eval, seg_end)
     extra = {"dense_output": True} if dense_output else {}
-    sol = solve_ivp(
-        model_func,
-        (loop.t_start, seg_end),
-        loop.y_start,
-        t_eval=seg_eval,
-        method=method,
-        rtol=rtol,
-        atol=atol,
-        max_step=step_cap if loop.events_active else np.inf,
-        events=event_callables if loop.events_active else None,
-        **extra,
-    )
+    options = {
+        "method": method,
+        "rtol": rtol,
+        "atol": atol,
+        "max_step": step_cap if loop.events_active else np.inf,
+    }
+
+    def solve(**extra):
+        return solve_ivp(
+            model_func,
+            (loop.t_start, seg_end),
+            loop.y_start,
+            t_eval=seg_eval,
+            events=event_callables if loop.events_active else None,
+            **options,
+            **extra,
+        )
+
+    try:
+        sol = solve(**extra)
+    except ValueError as e:
+        if not dense_output or "strictly increasing" not in str(e):
+            raise
+        # The event is exactly where a solver step starts, and scipy cannot build
+        # the dense output with that empty step. Find the event without it, and
+        # get the dense output from the steps before the event.
+        sol = solve()
+        t_end = min(float(times[-1]) for times in sol.t_events if len(times))
+        sol.sol = SimpleNamespace(ts=np.array([loop.t_start]))
+        if t_end > loop.t_start:
+            sol.sol = solve_ivp(
+                model_func, (loop.t_start, t_end), loop.y_start, dense_output=True, **options
+            ).sol
     result.n_segments += 1
     result.nfev += int(getattr(sol, "nfev", 0) or 0)
     result.njev += int(getattr(sol, "njev", 0) or 0)
@@ -1285,6 +1391,22 @@ def _run_segment(
     if produced:
         result.y[:, loop.idx : loop.idx + produced] = np.asarray(sol.y, dtype=float)[:, :produced]
         loop.idx += produced
+    if to_edge and sol.success and sol.status != 1:
+        sol.y_end = np.asarray(sol.y, dtype=float)[:, -1]
+        return _at_edge(sol, model_func, edges, edge, seg_end, t_eval, loop, result)
+    return sol
+
+
+def _at_edge(sol, model_func, edges, edge, t_end, t_eval, loop, result):
+    """Report ``edge``, just after the end ``t_end`` of ``sol``, as its terminal event."""
+    y_edge = _state_at_restart(model_func, t_end, sol.y_end, edge - t_end)
+    n_points = int(t_eval.size)
+    while loop.idx < n_points and t_eval[loop.idx] <= edge:
+        result.y[:, loop.idx] = y_edge
+        loop.idx += 1
+    sol.status = 1
+    sol.t_events = [np.array([e[0]] if np.isfinite(e[0]) else []) for e in edges]
+    sol.y_events = [np.array([y_edge] if t.size else []) for t in sol.t_events]
     return sol
 
 
@@ -1315,11 +1437,28 @@ def _apply_discrete_updates(
     cache.invalidate()
 
 
-def _record_event(result: EventSolveResult, mode_states, t_event: float, fired) -> None:
-    """Append the located root to the event log and the post-event modes to the history."""
+def _record_event(result, mode_states, t_event: float, fired, t_modes=None) -> None:
+    """Append the located root to the event log and the post-event modes to the history.
+
+    ``t_modes`` is the time the modes hold from, by default the root itself.
+    """
     result.event_log.append((float(t_event), [spec.name for spec in fired]))
-    result.mode_history.append((float(t_event), _snapshot_modes(mode_states)))
+    t_modes = float(t_event if t_modes is None else t_modes)
+    result.mode_history.append((t_modes, _snapshot_modes(mode_states)))
     result.n_events += 1
+
+
+def _output_instant(result, t_event: float, tol: float) -> float:
+    """The output point ``t_event`` coincides with, or ``t_event`` itself.
+
+    A root is located to rounding. When it lands just after an output point, that
+    point would still be replayed with the modes from before the event.
+    """
+    j = int(np.searchsorted(result.t, t_event - tol))
+    if j < result.t.size and result.t[j] < t_event:
+        last = result.mode_history[-1][0] if result.mode_history else -np.inf
+        return max(float(result.t[j]), last)
+    return float(t_event)
 
 
 def _update_chatter_guard(

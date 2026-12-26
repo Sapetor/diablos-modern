@@ -192,18 +192,27 @@ class ModernDiaBloSWindow(QMainWindow):
         self.autosave_path = user_data_path("config/.autosave.diablos")
 
         # Check for auto-save file on startup
-        QTimer.singleShot(500, self._check_autosave_recovery)
+        self._startup_timers = []
+        self._run_after_startup(500, self._check_autosave_recovery)
 
         # Show the one-time first-run welcome (after the window is shown so the
         # toast positions against the real canvas rect). Deferred + non-blocking;
         # it no-ops on every subsequent launch via QSettings.
-        QTimer.singleShot(800, self._maybe_show_first_run_welcome)
+        self._run_after_startup(800, self._maybe_show_first_run_welcome)
 
         # Schedule initial splitter sizing after window is shown
         # This ensures we use actual window dimensions, not screen dimensions
         QTimer.singleShot(0, self._initialize_splitter_sizes)
 
         logger.info("Modern DiaBloS Window initialized successfully")
+
+    def _run_after_startup(self, delay_ms, callback):
+        """Call ``callback`` once after ``delay_ms``, unless the window is closed first."""
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(callback)
+        timer.start(delay_ms)
+        self._startup_timers.append(timer)
 
     def _init_core_managers(self):
         """Instantiate the core manager/controller objects.
@@ -1196,6 +1205,8 @@ class ModernDiaBloSWindow(QMainWindow):
             event.ignore()
             return
 
+        for timer in self._startup_timers:
+            timer.stop()
         self.stop_simulation()
         if hasattr(self, "canvas"):
             # Stop only requests a batch run to end; join it before teardown.

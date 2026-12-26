@@ -84,7 +84,12 @@ from diablos.core.engine.compiled_delays import (
 )
 from diablos.core.engine.compiled_runner import resolve_solver_method
 from diablos.core.engine.compiled_loops import order_units
-from diablos.core.engine.compiler_kernels.discrete import DISCRETE_FNS, RATED_FNS
+from diablos.core.engine.compiler_kernels.discrete import (
+    DISCRETE_FNS,
+    OWN_CLOCK_FNS,
+    RATED_FNS,
+    own_clock,
+)
 from diablos.core.engine.sample_times import (
     SampleTimeError,
     declared_sample_time,
@@ -152,8 +157,9 @@ SUPPORTED_FNS = frozenset(
 #: instants (the compiled hybrid path's holders, see
 #: ``src/diablos/core/engine/compiler_kernels/discrete.py``). ``Deriv`` is supported only
 #: with a rate; the others in :data:`SUPPORTED_FNS` that take a rate (TranFn,
-#: StateSpace, PID, Integrator) are sampled when they have one.
-SAMPLED_FNS = DISCRETE_FNS | {"Deriv"}
+#: StateSpace, PID, Integrator) are sampled when they have one. FirstOrderHold and
+#: RateTransition sample on their own clock.
+SAMPLED_FNS = DISCRETE_FNS | OWN_CLOCK_FNS | {"Deriv"}
 
 #: Blocks the compiled path runs first, before anything else.
 SOURCE_FNS = frozenset({"Constant", "Step", "Sine", "Ramp"})
@@ -174,12 +180,14 @@ SUPPORTED_BLOCK_NAMES = (
     "DiscreteStateSpace",
     "DiscreteTranFn",
     "Display",
+    "FirstOrderHold",
     "Gain",
     "Integrator",
     "Mux",
     "PID",
     "Product",
     "Ramp",
+    "RateTransition (ZOH, Sample or Filter mode)",
     "Saturation",
     "Scope",
     "SgProd",
@@ -565,6 +573,7 @@ class PythonCodeGenerator:
         self._sampled: List[_Block] = []
         self._delays: List[_Block] = []
         self._delay_rows: List[Tuple[_Block, str, str]] = []  # (block, tau, initial)
+        self._widths: Dict[Tuple[str, int], int] = {}  # channels per output port
         self._corners: List[Tuple[_Block, str]] = []  # (Abs/Saturation block, input level)
         self._dstate_init: Dict[str, str] = {}
         self._sampled_src: List[str] = []
@@ -610,6 +619,7 @@ class PythonCodeGenerator:
         self._allocate_states()
         self._prepare_sampled()
         order = self._execution_order()
+        self._widths = self._output_widths()
         body = self._emit_evaluate(order)
         # Before _assemble: the update functions register their constants.
         self._sampled_src = self._sampled_source() if self._sampled else []
@@ -724,6 +734,11 @@ class PythonCodeGenerator:
                 bad.append((blk.name, blk.raw_fn, "a repeating pulse is not exported"))
             elif fn == "Integrator" and has_reset(blk.params):
                 bad.append((blk.name, blk.raw_fn, "an event-triggered state reset is not exported"))
+            elif fn in OWN_CLOCK_FNS:
+                blk.rate, reason = own_clock(fn, blk.params, blk.rate)
+                blk.sampled = reason is None
+                if reason:
+                    bad.append((blk.name, blk.raw_fn, reason))
             elif fn in SAMPLED_FNS and not blk.rate > 0:
                 bad.append(
                     (
@@ -783,6 +798,35 @@ class PythonCodeGenerator:
                 "on the interpreter under the fixed-step {} setting".format(self.solver)
             )
         return ""
+
+    def _output_widths(self) -> Dict[Tuple[str, int], int]:
+        """Number of channels of every output port.
+
+        A delay and a sampled block put out a number before their first sample.
+        A Demux behind one needs as many channels as the signal will have.
+        """
+        widths = {(b.name, port): 1 for b in self._blocks for port in range(max(1, b.out_ports))}
+
+        def width_of(blk, inputs):
+            if blk.fn == "Demux":
+                return max(int(blk.params.get("output_shape", 1) or 1), 1)
+            if blk.fn == "Mux":
+                return max(sum(inputs), 1)
+            if blk.fn in ("StateSpace", "DiscreteStateSpace"):
+                return np.atleast_2d(np.array(blk.params["C"], dtype=float)).shape[0]
+            own = {"Constant": "value", "Step": "value", "Gain": "gain", "Integrator": "init_conds"}
+            return max([np.size(blk.params.get(own.get(blk.fn), 0.0)), *inputs])
+
+        for _ in self._blocks:  # one round per block of the longest chain
+            before = dict(widths)
+            for blk in self._blocks:
+                inputs = [widths.get(src, 1) for src in self._input_map[blk.name].values()]
+                width = width_of(blk, inputs)
+                for port in range(max(1, blk.out_ports)):
+                    widths[blk.name, port] = width
+            if widths == before:
+                break
+        return widths
 
     # -- state allocation (mirrors SystemCompiler.compile_system, section 2) --
 
@@ -871,6 +915,10 @@ class PythonCodeGenerator:
                 self._dstate_init[blk.name] = (
                     '{"first": True, "t_old": 0.0, "i_old": None, "didt": None}'
                 )
+            elif fn == "Firstorderhold":
+                self._dstate_init[blk.name] = '{"t": 0.0, "u": None, "slope": 0.0}'
+            elif fn == "Ratetransition" and params.get("transition_mode") == "Filter":
+                self._dstate_init[blk.name] = '{"y": 0.0}'
         self._published: List[_Block] = []
         self._sampled = self._sample_update_order(self._sampled)
 
@@ -1106,6 +1154,10 @@ class PythonCodeGenerator:
             if blk.sampled:
                 out.append("    # {} (sampled every {} s)".format(blk.title, _num(blk.rate)))
                 out.append('    {} = _HELD["{}"]'.format(blk.var, blk.var))
+                if blk.fn == "Firstorderhold":
+                    # The held value is (last sample, its time, slope).
+                    out[-1] = '    _u, _t, _slope = _HELD["{}"]'.format(blk.var)
+                    out.append("    {} = _u + _slope * (t - _t)".format(blk.var))
             else:
                 out.extend(self._emit_block(blk))
             emitted.append(blk)
@@ -1370,7 +1422,7 @@ class PythonCodeGenerator:
     def _emit_mux(self, blk: _Block) -> List[str]:
         n_terms = self._n_wired_inputs(blk) or blk.in_ports
         parts = [self._input_or_zero(blk, i) for i in range(n_terms)]
-        return ["    {} = np.array([{}])".format(blk.var, ", ".join(parts) if parts else "0.0")]
+        return ["    {} = np.hstack([{}])".format(blk.var, ", ".join(parts) if parts else "0.0")]
 
     def _emit_demux(self, blk: _Block) -> List[str]:
         width = int(blk.params.get("output_shape", 1) or 1)
@@ -1558,7 +1610,11 @@ class PythonCodeGenerator:
             "    del HELD_HISTORY[:]",
         ]
         for blk in self._sampled:
-            src.append('    _HELD["{}"] = 0.0'.format(blk.var))
+            width = self._widths[blk.name, 0]
+            zero = "np.zeros({})".format(width) if width > 1 else "0.0"
+            if blk.fn == "Firstorderhold":
+                zero = "({}, 0.0, 0.0)".format(zero)  # sample, its time, slope
+            src.append('    _HELD["{}"] = {}'.format(blk.var, zero))
             if blk.name in self._dstate_init:
                 src.append('    _DSTATE["{}"] = {}'.format(blk.var, self._dstate_init[blk.name]))
         src += ["", ""]
@@ -1691,7 +1747,8 @@ class PythonCodeGenerator:
                     blk.var, tau, initial, '"{}"'.format(source) if source else "None"
                 )
             )
-        src += ["]", "_HISTORY = {}"]
+        widths = [self._widths[blk.name, 0] for blk, _tau, _initial in self._delay_rows]
+        src += ["]", "_DELAY_WIDTHS = {}  # channels of each".format(widths), "_HISTORY = {}"]
         if self._corners:
             src += [
                 "# (signal, level): crossing the level puts a corner in the output of a",
@@ -1853,7 +1910,7 @@ class PythonCodeGenerator:
             '    starts, ends, near = _HISTORY["starts"], _HISTORY["ends"], 2.0 * _HISTORY["tol"]',
             "    after = bool(ends) and q + _DELAYS[i][1] <= ends[-1] + 2.0 * near",
             "    if q < -near or (q <= near and not after):",
-            "        return np.atleast_1d(float(_DELAYS[i][2]))",
+            "        return np.full(_DELAY_WIDTHS[i], float(_DELAYS[i][2]))",
             '    if _HISTORY["last"][0] != (q, after):',
             "        j = (bisect_right(starts, q + near) if after else bisect_left(starts, q - near)) - 1",
             "        if j < 0 or q > ends[j] + near:",
@@ -1916,7 +1973,31 @@ class PythonCodeGenerator:
             '    """{} at a sample instant."""'.format(blk.title),
         ]
         fn = blk.fn
-        if fn == "Zeroorderhold":
+        mode = str(blk.params.get("transition_mode", "ZOH"))
+        if fn == "Firstorderhold":
+            body = [
+                '    s = _DSTATE["{}"]'.format(v),
+                "    u = np.atleast_1d(np.asarray({}, dtype=float)).flatten()".format(
+                    self._signal_ref(blk, 0) or "0.0"
+                ),
+                '    if t > s["t"]:',
+                '        s["slope"] = (u - s["u"]) / (t - s["t"])',
+                '    s["t"], s["u"] = t, u',
+                '    _HELD["{}"] = (u, t, s["slope"])'.format(v),
+            ]
+        elif fn == "Ratetransition" and mode == "Filter":
+            cutoff = float(blk.params.get("filter_cutoff", 0.4))
+            alpha = min(1.0, max(0.01, 2.0 * np.pi * cutoff * blk.rate))
+            a = self._num_const(blk, "alpha", alpha, "smoothing factor")
+            body = [
+                '    s = _DSTATE["{}"]'.format(v),
+                "    u = np.atleast_1d(np.asarray({}, dtype=float)).flatten()".format(
+                    self._signal_ref(blk, 0) or "0.0"
+                ),
+                '    s["y"] = {a} * u + (1.0 - {a}) * s["y"]'.format(a=a),
+                '    _HELD["{}"] = s["y"]'.format(v),
+            ]
+        elif fn in ("Zeroorderhold", "Ratetransition"):
             src = self._signal_ref(blk, 0) or "0.0"
             body = [
                 '    _HELD["{}"] = np.atleast_1d(np.asarray({}, dtype=float)).flatten()'.format(

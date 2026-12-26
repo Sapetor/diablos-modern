@@ -438,7 +438,7 @@ def _record_scope(run, block, inputs, i, t):
     n_inputs = getattr(block, "in_ports", 1)
     # Flatten every port so vector signals expand into individual channels
     # (matching Scope.execute()).
-    parts = [np.atleast_1d(inputs.get(port, 0.0)).flatten() for port in range(n_inputs)]
+    parts = [np.ravel(inputs.get(port, 0.0)) for port in range(n_inputs)]
     parts = [part if part.size else np.zeros(1) for part in parts] or [np.zeros(1)]
 
     if i == 0:
@@ -452,6 +452,7 @@ def _record_scope(run, block, inputs, i, t):
 
     before = run.scope_widths[block.name]
     row, widths, columns = fit_channels(parts, before)
+    fitted = widths is not before  # the same list comes back for an unchanged layout
     if columns is not None:
         run.scope_widths[block.name] = widths
         exec_params["vector"] = exec_params["vector"][:, columns]
@@ -460,7 +461,8 @@ def _record_scope(run, block, inputs, i, t):
     history = exec_params["vector"]
     history[i] = row
     if (
-        any(part.size not in (1, width) for part, width in zip(parts, widths))
+        fitted
+        and any(part.size not in (1, width) for part, width in zip(parts, widths))
         and block.name not in run.scope_width_warned
     ):
         run.scope_width_warned.add(block.name)

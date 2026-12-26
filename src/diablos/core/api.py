@@ -349,15 +349,22 @@ class Diagram:
         )
 
     def find_operating_point(
-        self, t: float = 0.0, input_overrides: Optional[Dict[str, Any]] = None
+        self,
+        t: float = 0.0,
+        input_overrides: Optional[Dict[str, Any]] = None,
+        *,
+        pade_order: int = 4,
     ) -> Dict[str, Any]:
         """Solve for an equilibrium (dx/dt = 0) of the compiled diagram.
 
         Returns ``success``, ``y``, ``residual``, ``message``, ``state_names``
         and ``operating_point`` (ready for :meth:`linearize`). Raises
-        ValueError when the diagram does not compile.
+        ValueError when the diagram does not compile. A transport delay adds
+        the ``pade_order`` states of its approximation (see :meth:`linearize`).
         """
-        return self._linearizer().find_operating_point(t=t, input_overrides=input_overrides)
+        return self._linearizer().find_operating_point(
+            t=t, input_overrides=input_overrides, pade_order=pade_order
+        )
 
     def linearize(
         self,
@@ -369,6 +376,7 @@ class Diagram:
         *,
         sampled=False,
         loop_break=False,
+        pade_order: int = 4,
     ) -> Dict[str, Any]:
         """Linearize the compiled diagram by finite differences.
 
@@ -378,6 +386,11 @@ class Diagram:
         the diagram does not compile or has no states. Use sampled=True for a
         single-rate discrete or sampled-data model. Use loop_break=True to open
         a unique negative return or pass (junction_name, zero_based_port).
+
+        A transport delay is replaced by its Pade approximation of order
+        ``pade_order`` (1 to 10); the result then has ``pade``, the order and the
+        delay of each block. Order 4 is accurate to 0.1 degrees up to
+        ``w * delay = pi``; raise it when the frequencies of interest are higher.
         """
         res = self._linearizer().linearize_at_point(
             operating_point=operating_point,
@@ -387,6 +400,7 @@ class Diagram:
             eps=eps,
             sampled=sampled,
             loop_break=loop_break,
+            pade_order=pade_order,
         )
         if res is None:
             raise ValueError("Diagram has no continuous states; nothing to linearize")

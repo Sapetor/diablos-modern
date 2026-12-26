@@ -132,7 +132,8 @@ The build script (`tools/build.sh`) runs the sync automatically. In dev mode, bl
 ## Testing
 
 ```bash
-pytest tests/ -v                    # Entire suite (testpaths=tests in pytest.ini)
+pytest tests/ -n auto --dist worksteal  # Entire suite, one process per core (as CI runs it); -n 8 if memory runs out
+pytest tests/ -v                    # Entire suite in one process (testpaths=tests in pytest.ini)
 pytest tests/unit/ -v               # Unit tests only
 pytest tests/integration/ -v        # Integration tests only
 pytest tests/regression/ -v         # Regression tests only

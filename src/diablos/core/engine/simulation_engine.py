@@ -22,6 +22,7 @@ from diablos.core.engine.compile_cache import (
     workspace_fingerprint,
 )
 from diablos.core.engine.block_params import push_down_internal_params
+from diablos.core.engine.compiled_delays import is_variable_delay
 from diablos.core.engine.memory_blocks import (
     has_state_output,
     is_memory_block,
@@ -143,6 +144,9 @@ class SimulationEngine:
         self.state_output_blocks: set = set()
         # User blocks that break a loop execution init could not solve.
         self._loop_breakers: set = set()
+        # Variable delays whose output was delivered before their signal arrived,
+        # in the present step (see publish_delayed_outputs).
+        self._published_early: set = set()
         self.max_hier: int = 0
         self.rk45_len: bool = False
         self.rk_counter: int = 0
@@ -285,6 +289,7 @@ class SimulationEngine:
             # Deferred block -> consumers in a loop with it that got its Loop 1
             # value (see _release_t0_deferred).
             self._t0_seeded = {}
+            self._published_early = set()
             if not self._init_execute_sources(blocks_to_exec):
                 return False
 
@@ -451,13 +456,44 @@ class SimulationEngine:
         Its output at t = 0 depends on its input at t = 0, which an
         ``output_only`` call in Loop 1 cannot know: PID reported 0 instead of
         Kp*e(0), and a ZOH behind a Gain held 0 instead of u(0). Loop 2 runs it
-        like any block once its inputs are ready. Strictly proper memory
-        blocks (``b_type`` 1) keep the Loop 1 value, which is their true
-        y(0) = C x(0).
+        like any block once its inputs are ready. A TransportDelay waits as well,
+        because its initial output takes the width of its input. Other strictly
+        proper memory blocks (``b_type`` 1) keep the Loop 1 value, which is their
+        true y(0) = C x(0).
         """
-        return (
-            block.b_type == 2 and required_ports > 0 and block.name not in self.state_output_blocks
-        )
+        waits = block.b_type == 2 or block.block_fn == "TransportDelay"
+        return waits and required_ports > 0 and block.name not in self.state_output_blocks
+
+    def publish_delayed_outputs(self, blocks) -> bool:
+        """Deliver the outputs of variable delays that wait for their signal only.
+
+        Such an output needs the present delay time, but only signal values from
+        earlier steps. In a feedback loop through the delay the signal cannot
+        arrive first. A delay time under one step reads the last recorded value:
+        it then acts as one step. Returns True if any output was delivered.
+        """
+        published = False
+        for block in blocks:
+            if (
+                block.computed_data
+                or block.name in self._published_early
+                or not is_variable_delay(block)
+                or 0 in block.input_queue
+                or 1 not in block.input_queue
+            ):
+                continue
+            out_value = self.execute_block(block, output_only=True)
+            if not isinstance(out_value, dict) or out_value.get("E"):
+                continue  # its own execution reports the error
+            self._published_early.add(block.name)
+            self.propagate_outputs(block, out_value)
+            published = True
+        return published
+
+    def propagate_result(self, block, out_value) -> None:
+        """Deliver an executed block's outputs, unless they were published early."""
+        if block.name not in self._published_early:
+            self.propagate_outputs(block, out_value)
 
     def _release_t0_deferred(self, uncomputed_blocks) -> bool:
         """Loop 2 stalled; break the loops that pass through a deferred block.
@@ -567,7 +603,7 @@ class SimulationEngine:
                         block.schedule_next_execution(self.time_step)
 
                     if (deferred or block.name not in self.memory_blocks) and block.b_type != 3:
-                        self.propagate_outputs(block, out_value)
+                        self.propagate_result(block, out_value)
 
                     logger.debug(f"EXECUTED in LOOP {h_count}: {block.name}")
 
@@ -578,7 +614,9 @@ class SimulationEngine:
                 if not uncomputed_blocks:
                     break
 
-                if self._release_t0_deferred(uncomputed_blocks):
+                if self.publish_delayed_outputs(uncomputed_blocks) or self._release_t0_deferred(
+                    uncomputed_blocks
+                ):
                     check_loop = self.count_computed_global_list()
                     h_count += 1
                     continue
@@ -920,6 +958,7 @@ class SimulationEngine:
         IMPORTANT: Must update global_computed_list AND restore hierarchy from it.
         Memory blocks preserve their input_queue so feedback from previous step can be used.
         """
+        self._published_early = set()
         # Safety check - if global_computed_list isn't populated yet, use simple reset
         if not self.global_computed_list or len(self.global_computed_list) != len(
             self.active_blocks_list
@@ -1289,6 +1328,12 @@ class SimulationEngine:
                     f"Block '{block.name}': invalid D matrix for DiscreteStateSpace: {e}"
                 )
             block.b_type = 1 if np.all(D == 0) else 2
+        elif block.block_fn == "TransportDelay":
+            # From one step on, the output at t only reads inputs recorded before
+            # t. As a feedthrough block it made a loop through it look algebraic,
+            # and a sampled block in that loop then passed on a stale value.
+            delay = float(block.exec_params.get("delay_time", 0.1))
+            block.b_type = 1 if delay >= (self.sim_dt or 0.0) * (1.0 - 1e-9) else 2
 
     def identify_memory_blocks(self) -> None:
         """Identify blocks with memory (integrators, strictly proper TFs, state variables).
@@ -1556,7 +1601,8 @@ class SimulationEngine:
         # solvers only; a fixed-step run keeps the interpreter, whose delay
         # buffer is already a fixed-step scheme.
         method = compiled_runner.resolve_solver_method(getattr(self, "solver_method", "RK45"))
-        if self.compiler.last_has_delay and method in compiled_runner.FIXED_STEP_METHODS:
+        fixed_step = method in compiled_runner.FIXED_STEP_METHODS
+        if allow_discrete and self.compiler.last_has_delay and fixed_step:
             self.compiler.last_incompatibility = (
                 f"transport delay: the fixed-step {method} setting keeps the interpreter"
             )

@@ -52,7 +52,17 @@ checkable (2026-10-02 pass noted per item).
   sample); a clocked NetworkChannel in a loop with a ZOH no longer runs one
   sample late on the interpreter; the replay handlers read resolved parameters,
   so a FieldProbe with a workspace variable stays on the fast solver.
-  Still on the interpreter: FirstOrderHold and RateTransition.
+  FirstOrderHold and RateTransition (ZOH, Sample, Filter) compile and export
+  since 2026-12-26. Still on the interpreter: RateTransition in Average and
+  Linear mode.
+- [x] **Random cross-checks of the solvers** (2026-12-26):
+  `tests/regression/test_random_diagrams.py` compares the interpreter, the fast
+  solver and the exported script on random diagrams. The defects it found are
+  pinned in `tests/regression/test_solver_agreement.py`. Known difference, not
+  tested: fixed-step RK4 is off by up to `dt / 6` of a jump that falls inside a
+  step.
+- [ ] **Export of VariableTransportDelay**: it runs on the fast solver, but the
+  exporter refuses it, because the script has no event location.
 - [x] **A sampled Integrator set to RK4** (2026-12-26) takes one Euler step per
   sample, which is what RK4 gives for an input held over the sample. It used to
   advance by one period every four samples.
@@ -80,18 +90,18 @@ checkable (2026-10-02 pass noted per item).
 - [x] **Signals that rest exactly on a corner** (2026-12-26): Saturation, Abs
   and Deadband inputs that stay on a clip limit or on zero no longer trip the
   zero-crossing guard. `Step -> Abs -> Integrator` gave 1.5083 instead of 1.5.
-- [ ] **`test_shows_once_then_noops` depends on test order** (found 2026-12-26,
-  `tests/modern_ui/test_main_window_first_run.py`): it fails when a custom shard
-  runs other window test classes before it, and passes in the default order. The
-  800 ms welcome timer of the window probably fires between its setup and its body.
+- [x] **`test_shows_once_then_noops` depended on test order** (fixed 2026-12-26):
+  the 800 ms welcome timer of a window that another test had closed fired during
+  this test. `closeEvent` now stops the startup timers, and the test's fixture
+  stops those of windows still open. CI runs the suite with `pytest -n auto`.
 - [x] **Compiled TransportDelay** (2026-10-12, `afaeb63`): method of steps,
   every `k*tau` a breakpoint, delayed inputs recorded as a cubic spline from
   the accepted steps (`src/diablos/core/engine/compiled_delays.py`). PathSim S3 at N=50:
   2.4e-9 in 7.4 s (was 1.8e-2 in 16 s on the interpreter). Tests:
-  `tests/regression/test_compiled_transport_delay.py`. Still open:
-  `VariableTransportDelay` (delay is a signal), the fixed-step Euler/RK4
-  settings (keep the interpreter), and linearization through a delay (would need
-  a Pade approximation). Python export done 2026-12-25: same scheme, transcribed into the
+  `tests/regression/test_compiled_transport_delay.py`. `VariableTransportDelay`
+  and linearization (Pade approximation, `core/analysis/pade.py`) followed on
+  2026-12-26. Still open: the fixed-step Euler/RK4 settings keep the
+  interpreter. Python export done 2026-12-25: same scheme, transcribed into the
   script; `TestDelayExport` in `tests/unit/test_python_codegen.py`.
 - [x] **Compiled RateLimiter started at 0** (2026-10-10). The block latches
   its first input, `y(0) = u(0)`, unknown when `_alloc_rate_limiter` allocates

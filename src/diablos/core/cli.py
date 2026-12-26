@@ -100,9 +100,10 @@ def load_diagram(filepath):
     """Load ``filepath`` headlessly; return ``(dsim, sim_params)``.
 
     ``sim_params`` is the diagram's own ``sim_data`` as ``apply_loaded_data``
-    returns it (sim_time, sim_dt, solver_method, rtol, atol, ...). Raises
-    FileNotFoundError if the diagram is missing and RuntimeError if it will
-    not load.
+    returns it (sim_time, sim_dt, solver_method, rtol, atol, ...). The solver
+    settings among them are already set on ``dsim``; the duration and the step
+    are arguments of ``run_tuning_simulation``. Raises FileNotFoundError if the
+    diagram is missing and RuntimeError if it will not load.
     """
     if not os.path.isfile(filepath):
         raise FileNotFoundError(filepath)
@@ -119,6 +120,7 @@ def load_diagram(filepath):
     if data is None:
         raise RuntimeError(f"Failed to load diagram: {filepath}")
     sim_params = dsim.file_service.apply_loaded_data(data) or {}
+    apply_solver_settings(dsim, sim_params)
     return dsim, sim_params
 
 
@@ -127,13 +129,11 @@ def apply_solver_settings(
 ):
     """Push the diagram's solver settings onto ``dsim``; explicit arguments win.
 
-    ``load_diagram`` calls ``apply_loaded_data``, which *returns* the file's
-    solver settings without pushing them onto the DSim facade, so a headless run
-    used to silently integrate with the built-in default (RK45 / 1e-9 / 1e-12)
-    even for a diagram saved with Radau or looser tolerances -- the GUI and the
-    CLI could disagree on the same file. ``run_tuning_simulation`` reads these
-    four attributes off the facade, so applying them here is what makes the
-    file's own settings take effect.
+    ``apply_loaded_data`` *returns* the file's solver settings without pushing
+    them onto the DSim facade, and ``run_tuning_simulation`` reads these four
+    attributes off the facade. Without this call a diagram saved with Radau or
+    looser tolerances would integrate with the built-in default (RK45 / 1e-9 /
+    1e-12), and the GUI and a headless run could disagree on the same file.
     """
     if solver_method is None:
         solver_method = sim_params.get("solver_method", "RK45") or "RK45"

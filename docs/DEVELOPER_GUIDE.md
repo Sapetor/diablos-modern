@@ -479,7 +479,11 @@ preserving its own mask parameter values.
 ### Running Tests
 
 ```bash
-# All tests
+# All tests, one process per core (as CI runs them). With many cores the
+# processes can exhaust the memory; use a smaller number then, such as -n 8.
+pytest -n auto --dist worksteal
+
+# All tests in one process
 pytest
 
 # Verbose output
@@ -529,6 +533,15 @@ Run regression tests before merging any changes:
 ```bash
 pytest tests/regression/ -v
 ```
+
+`tests/regression/test_random_diagrams.py` builds random diagrams (sampled
+blocks, delays, relays, loops, vectors) and compares the interpreter, the fast
+solver and the exported script. CI runs a few fixed seeds. After a change to a
+solver or the exporter, search further with more of them:
+```bash
+DIABLOS_RANDOM_DIAGRAMS=100 pytest tests/regression/test_random_diagrams.py -n auto --dist worksteal
+```
+A failure prints the seed and the diagram.
 
 ### Profiling
 

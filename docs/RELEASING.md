@@ -46,7 +46,7 @@ Save yourself the round trip and check locally first:
 ruff check .
 ruff format --check .
 python tools/sync_block_registry.py --check
-QT_QPA_PLATFORM=offscreen pytest tests/
+QT_QPA_PLATFORM=offscreen pytest tests/ -n auto --dist worksteal
 ```
 
 `sync_block_registry.py --check` matters: a new block file that nobody synced

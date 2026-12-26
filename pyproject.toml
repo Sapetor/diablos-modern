@@ -65,6 +65,7 @@ dev = [
     "pytest>=7.0.0",
     "pytest-qt>=4.2.0",
     "pytest-cov>=4.0.0",
+    "pytest-xdist>=3.2",
     "pytest-timeout>=2.1.0",
     "sympy>=1.9",  # tests exercise the optional symbolic engine
     "ruff==0.16.8",  # pinned: matches .github/workflows/ci.yml (formatter output shifts between releases)

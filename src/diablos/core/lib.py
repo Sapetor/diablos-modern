@@ -1323,16 +1323,22 @@ class DSim:
         2*sim_dt while the integrator advanced one h, and every RK45 trace came
         out stretched 2x in time (the integral of a unit step reached only 0.5
         at t=1.0).
+
+        The time is a whole number of (half) steps times their length, as on the
+        compiled solver's grid. Adding ``sim_dt`` up instead drifts: twelve
+        steps of 0.01 come to just less than 0.12, and a Step with that delay
+        fired one sample late.
         """
         if self.rk45_len:
             self.rk_counter %= 4
             if self.rk_counter in [1, 3]:
-                self.time_step += self.sim_dt / 2
+                half = self.sim_dt / 2
+                self.time_step = (round(self.time_step / half) + 1) * half
                 return False
             if self.rk_counter != 0:
                 return False
         else:
-            self.time_step += self.sim_dt
+            self.time_step = (round(self.time_step / self.sim_dt) + 1) * self.sim_dt
         if interactive:
             self.pbar.update(1)
         self._timeline_list.append(self.time_step)
@@ -1510,6 +1516,8 @@ class DSim:
                         return False
                     outer_progressed = True
             if not outer_progressed:
+                if self.engine.publish_delayed_outputs(current_blocks):
+                    continue
                 if hold and (
                     any(
                         not b.computed_data and b.name not in in_loop and self._has_enough_inputs(b)
@@ -1603,7 +1611,7 @@ class DSim:
 
         # Propagate outputs to children (skip memory blocks and sinks)
         if not is_memory and block.b_type != 3:
-            self.engine.propagate_outputs(block, out_value)
+            self.engine.propagate_result(block, out_value)
         return True
 
     def _is_end_of_run(self, sample_recorded) -> bool:

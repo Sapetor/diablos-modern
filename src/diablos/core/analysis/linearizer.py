@@ -13,6 +13,7 @@ import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 
 from diablos.blocks.integrator import has_reset
+from diablos.core.analysis.pade import DEFAULT_ORDER, pade_model
 from diablos.core.analysis.stability import bibo_stability, internal_stability
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.block_params import runtime_params
@@ -93,8 +94,13 @@ class Linearizer:
                 names.extend(f"{b_name}_x{i}" for i in range(size))
         return names
 
-    def _compile_diagram(self, *, sampled=False, loop_break=False) -> Tuple[Any, np.ndarray, Dict]:
+    def _compile_diagram(
+        self, *, sampled=False, loop_break=False, pade_order=DEFAULT_ORDER
+    ) -> Tuple[Any, np.ndarray, Dict]:
         """Compile the current DSim diagram via the engine's fast path.
+
+        Transport delays become Pade approximations of order ``pade_order``
+        (:mod:`diablos.core.analysis.pade`), whose states follow the diagram's.
 
         Returns (model_func, y0, state_map). model_func(t, y) -> dy/dt, and (when
         the engine exposes it) model_func.evaluate(t, y, overrides) -> (dy, signals)
@@ -159,9 +165,13 @@ class Linearizer:
                 from .sampled import sampled_map
 
                 return sampled_map(model, y0, state_map, current_blocks, wiring, matrices)
+            if model.delays:
+                return pade_model(model, y0, state_map, pade_order)
             return model, np.asarray(y0, dtype=float), state_map
 
         closed, y0, state_map = compile_model(current_lines)
+        if hasattr(closed, "settle"):
+            y0 = closed.settle(y0)
         if not loop_break:
             return closed, y0, state_map
         from .feedback import cut_return
@@ -174,7 +184,12 @@ class Linearizer:
         return opened, y0, state_map
 
     def find_operating_point(
-        self, t: float = 0.0, y_guess: np.ndarray = None, input_overrides: Dict[str, Any] = None
+        self,
+        t: float = 0.0,
+        y_guess: np.ndarray = None,
+        input_overrides: Dict[str, Any] = None,
+        *,
+        pade_order: int = DEFAULT_ORDER,
     ) -> Dict:
         """
         Find an equilibrium (trim point) of the compiled diagram: a state y* with
@@ -187,6 +202,8 @@ class Linearizer:
             y_guess: initial guess for the root solve (default: the compiled y0).
             input_overrides: optional {source_block: value} held fixed while
                 solving for the equilibrium (e.g. a constant control input).
+            pade_order: order of the approximation of a transport delay; its
+                states are part of the result.
 
         Returns:
             Dict with success (bool), y (equilibrium state vector), residual,
@@ -195,7 +212,7 @@ class Linearizer:
         """
         from scipy.optimize import root
 
-        model_func, y0, state_map = self._compile_diagram()
+        model_func, y0, state_map = self._compile_diagram(pade_order=pade_order)
         y_guess = np.asarray(y_guess if y_guess is not None else y0, dtype=float)
 
         evaluate = getattr(model_func, "evaluate", None)
@@ -235,6 +252,7 @@ class Linearizer:
         *,
         sampled=False,
         loop_break=False,
+        pade_order: int = DEFAULT_ORDER,
     ) -> Optional[Dict]:
         """
         Numerically linearize the diagram at an operating point.
@@ -258,6 +276,10 @@ class Linearizer:
             sampled: linearize one complete period of a single-rate diagram.
             loop_break: True for a unique negative return or (junction, zero-based
                 port). Replaces the I/O selection with a probe and its return.
+            pade_order: order (1 to 10) of the Pade approximation that stands in
+                for each transport delay. The result then has ``pade``: the order
+                and the delay of each block. A delay not named in
+                ``operating_point`` passes its input on unchanged there.
 
         Returns:
             Dict with A (+ B, C, D when I/O given), eigenvalues and stability
@@ -270,12 +292,9 @@ class Linearizer:
         if self.dsim is None:
             raise ValueError("DSim instance required for linearization")
 
-        if sampled or loop_break:
-            model_func, y0, state_map = self._compile_diagram(
-                sampled=sampled, loop_break=loop_break
-            )
-        else:
-            model_func, y0, state_map = self._compile_diagram()
+        model_func, y0, state_map = self._compile_diagram(
+            sampled=sampled, loop_break=loop_break, pade_order=pade_order
+        )
         y0 = y0.copy()
 
         # Optionally move the operating point (override compiled initial states).
@@ -297,12 +316,16 @@ class Linearizer:
                     )
 
         metadata = {}
+        closed = model_func.feedback[0] if loop_break else model_func
+        if hasattr(closed, "settle"):
+            y0 = closed.settle(y0, operating_point, t)
+            metadata["pade"] = {"order": int(pade_order), "delays": closed.lags(t, y0)}
         if sampled:
             metadata["sample_time"] = model_func.sample_time
         if loop_break:
             from .feedback import PROBE, probe_model
 
-            closed, port, returned = model_func.feedback
+            _closed, port, returned = model_func.feedback
             model_func = probe_model(model_func, closed, returned, t, y0)
             input_blocks, output_blocks = [PROBE], [returned]
             metadata["loop_break"] = port

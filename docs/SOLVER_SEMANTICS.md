@@ -216,11 +216,15 @@ What still sends the diagram to the interpreter: a sampled block whose rate
 stays unresolved; two or more sampled blocks that feed each other through
 direct-feedthrough blocks only (`system_compiler.sampled_cycle`), because no
 block of such a loop can update first and the compiled result would depend on
-the order in which the blocks are listed; and `FirstOrderHold` and `RateTransition`, which run every
-solver step with `sampling_time = -1` and sample on their own parameter
-(`input_sample_time`, `output_sample_time`): FOH outputs a ramp extrapolated
-between samples rather than a held value, and RateTransition's `Average` mode
-averages over solver steps, so neither has a held output to compile.
+the order in which the blocks are listed; and a `RateTransition` in `Average`
+or `Linear` mode, whose output depends on the solver steps between two samples.
+
+`FirstOrderHold` and `RateTransition` run every solver step with
+`sampling_time = -1` and sample on their own parameter (`input_sample_time`,
+`output_sample_time`). That parameter is their rate on the compiled path. FOH
+holds its last sample and slope and outputs the ramp between instants. With a
+`sampling_time` of their own on top of it, or a period that is not positive,
+they stay on the interpreter.
 
 ---
 
@@ -480,9 +484,10 @@ Deliberate exclusions, each with a reason in the code:
 | `StateVariable` | performs a discrete update inside the RHS, keyed on a monotonic-time assumption `solve_ivp` violates (repeated, rejected and out-of-order probe times). |
 | `Hysteresis` **with detection off** | its latch is path-dependent, so it can only be part of an RHS if the mode is frozen inside each segment and flipped at a located instant. |
 | `Integrator` with `reset` set, **with detection off**, or under `Euler` / `RK4` | the reset is applied at a located edge, and these settings do not locate it. |
-| `FirstOrderHold`, `RateTransition`, and any rated block outside `ZeroOrderHold` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` and the four clocked stochastic blocks | no held output to compile; section 3. |
+| `RateTransition` in `Average` or `Linear` mode; `FirstOrderHold` or `RateTransition` with a `sampling_time` as well; and any rated block outside `ZeroOrderHold` / `FirstOrderHold` / `RateTransition` / `DiscreteTranFn` / `DiscreteStateSpace` / `TranFn` / `StateSpace` / `PID` / `Integrator` / `Derivative` and the four clocked stochastic blocks | no held output to compile; section 3. |
 | `TransportDelay` with `delay_time <= 0`, or under `Euler` / `RK4` | a zero delay would read its own unrecorded input; the fixed-step settings keep the interpreter, whose buffer is already a fixed-step scheme. |
-| `VariableTransportDelay` | its delay is a signal, so the breakpoints below cannot be known in advance. |
+| `VariableTransportDelay` with detection off, or under `Euler` / `RK4` | the jumps of its input come out at located instants. |
+| `VariableTransportDelay` whose delay falls below one time step | the segments below would become shorter than the output step. This shows only during the run, which then restarts on the interpreter. |
 | anything with no `@kernel` builder | including user blocks. A user block with a kernel compiles; its ODE states come from `BaseBlock.continuous_states()` ([`BLOCK_API.md`](BLOCK_API.md), section 7). |
 | a user block that declares continuous states and has a discrete sample time | its states are not an ODE; only the interpreter steps `execute()` at the block's rate. |
 
@@ -514,6 +519,21 @@ value before the jump, so its RHS has no jump inside the step. The interpreter's
 interpolates linearly between fixed steps, which is first order: on
 `x' = -x(t - 1)` it is 6e-3 off at `dt = 0.01`, the compiled path 1e-9
 (`tests/regression/test_compiled_transport_delay.py`).
+
+**`VariableTransportDelay`** reads `t - tau(t)` with `tau` from a signal, so its
+breakpoints are not known in advance. Each segment gets an end estimated from
+the current delay and its trend, and is repeated with an earlier end if a read
+passes the recorded history. The jumps of the input split the history into
+pieces; the block reads one piece at a time, and an event locates the instant at
+which `t - tau(t)` reaches the next one. This needs zero-crossing detection; a
+delay that jumps moves to its new piece at that instant
+(`tests/regression/test_solver_agreement.py`).
+
+**Edges of sources.** The instants at which a `Step`, a pulse train, a `Ramp`, a
+square, triangle or sawtooth wave and a `PRBS` change are known. The segmented
+solve ends one segment just before such an instant and starts the next one
+behind it. A step of the solver across the edge would already move the states a
+little before it, which gave false events in blocks behind a filter at rest.
 
 ### 6.3 Why a run fell back, and where to see it
 
@@ -813,8 +833,9 @@ the built-in defaults.)
 * **Sampled linearization** requires a single clock. The continuous ODE
   Jacobian alone would freeze the controller. With `sampled=True` the
   [linearizer](user-guide/analysis.md#linearization) differentiates a
-  complete transition with controller memory and plant states. Neither
-  mode supports transport delays.
+  complete transition with controller memory and plant states. It refuses
+  transport delays. The continuous model replaces each delay with a Padé
+  approximation (`src/diablos/core/analysis/pade.py`), order 4 by default.
 * **One segment per `tau`.** A compiled `TransportDelay` splits the solve at
   every `k * tau`, so a 1 ms delay over 10 s is 10^4 `solve_ivp` calls. Jumps
   that circulate in a loop with several delays multiply; after 20 000 of them the

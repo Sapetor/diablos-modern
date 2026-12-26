@@ -7,6 +7,7 @@ from collections import defaultdict, deque
 from typing import Any, Dict, List, Set, Tuple
 from enum import Enum
 
+from diablos.core.engine.compiled_delays import is_variable_delay
 from diablos.core.engine.memory_blocks import (
     OUTPUT_ONLY_SAFE_BLOCK_FNS,
     has_state_output,
@@ -668,6 +669,9 @@ def detect_algebraic_loops(blocks_list, line_list) -> Tuple[bool, List[str]]:
         breaks_loop = False
         if dst_block.b_type == 1:
             breaks_loop = True
+        elif is_variable_delay(dst_block):
+            # Its signal input (port 0) is only recorded; the delay time acts at once.
+            breaks_loop = getattr(line, "dstport", 0) == 0
         elif (
             is_memory_block(dst_block)
             or is_state_output_channel(dst_block)

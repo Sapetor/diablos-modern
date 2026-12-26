@@ -326,7 +326,7 @@ Python without changing the numerics:
 | Routing | Mux, Demux |
 | State | Integrator, TranFn, StateSpace, PID |
 | Delay | TransportDelay (constant positive delay, adaptive solver) |
-| Sampled | ZeroOrderHold, DiscreteTranFn, DiscreteStateSpace; TranFn, StateSpace, PID, Integrator, Deriv with a sample time |
+| Sampled | ZeroOrderHold, FirstOrderHold, RateTransition (ZOH, Sample, Filter), DiscreteTranFn, DiscreteStateSpace; TranFn, StateSpace, PID, Integrator, Deriv with a sample time |
 | Sinks | Scope, Display, Terminator |
 
 Sampled blocks run as on the fast solver: integration stops at each sample

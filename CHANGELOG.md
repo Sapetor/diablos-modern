@@ -6,9 +6,16 @@ All notable changes to DiaBloS will be documented in this file.
 
 Rerun fast-solver simulations with a TransportDelay whose input jumps, and any
 simulation with a sampled Integrator set to RK4. Export scripts of such diagrams
-again.
+again. Also rerun interpreter simulations of loops through a transport delay and
+a sampled block.
+
+### Added
+- VariableTransportDelay, FirstOrderHold and RateTransition (modes ZOH, Sample and Filter) run on the fast solver. FirstOrderHold and these RateTransition modes also export to Python.
+- Diagrams with transport delays can be linearized, so Bode plots, margins and trim work. Each delay becomes a Padé approximation, of order 4 unless a script sets `pade_order`.
 
 ### Changed
+- `diablos.api.load` and the command line apply the solver settings saved in the diagram. A script that loaded a stiff diagram used the default method instead; `van_der_pol_stiff` took about three minutes and now takes half a second.
+- Runs with many Scope blocks are faster on the fast solver (0.29 s instead of 0.42 s for three Scopes with 20 000 points).
 - A TransportDelay outputs its first input exactly at `t = delay` on both solvers. Before, it could still give the initial value at that instant, depending on rounding.
 - A sampled Integrator set to RK4 advances by one sample time per sample. It used to need four samples, on both solvers and in exported scripts.
 - A sampled block that feeds itself without a delay, such as a ZeroOrderHold round a Gain, gives its new sample to every other block at once on the interpreter, as the fast solver does.
@@ -22,6 +29,13 @@ again.
 - A vector signal through two TransportDelay blocks runs on the fast solver and in exported scripts.
 - Exported scripts of sampled diagrams no longer stop when the run ends between two output points, or when a vector enters an Integrator with a scalar initial condition.
 - A FieldProbe or another field block with a workspace variable in its parameters no longer forces the run onto the interpreter.
+- A Step on a grid point no longer starts one step late on the interpreter, whose clock accumulated rounding errors.
+- A sampled block in a loop through a TransportDelay or a VariableTransportDelay gives its new sample to every other block at once on the interpreter.
+- A TransportDelay of exactly one time step outputs its first input on time on the interpreter.
+- Sum, Product and Mux accept numbers and vectors in any order. A number followed by a vector used to stop the run.
+- A Demux behind a delayed vector signal no longer fails until the delay has elapsed.
+- RateTransition in Filter mode no longer stops when its input changes between a number and a one-element vector.
+- The fast solver no longer reports events of blocks behind a filter at rest shortly before a Step or a pulse edge.
 - The fast solver logs a warning when a Hysteresis block feeds its own input in a way that leaves it no consistent state.
 
 ## [1.3.0] - 2026-12-26

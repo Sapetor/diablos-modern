@@ -394,16 +394,6 @@ class TestTransportDelayFallbacks:
         assert _diag(dsim).get("backend") is None
         assert "not positive" in dsim.engine.get_compile_fallback_reason()
 
-    def test_linearizer_refuses_a_delay(self, qapp, tmp_path):
-        from diablos.core.analysis.linearizer import Linearizer
-        from diablos.core.cli import load_diagram
-
-        path = tmp_path / "dde.diablos"
-        _dde().save(str(path))
-        dsim, _ = load_diagram(str(path))
-        with pytest.raises(ValueError, match="finite-dimensional"):
-            Linearizer(dsim)._compile_diagram()
-
 
 @pytest.mark.unit
 class TestDelayHistory:

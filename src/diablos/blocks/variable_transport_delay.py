@@ -18,11 +18,6 @@ class VariableTransportDelayBlock(DelayBufferBlock):
     accuracy.
     """
 
-    # The buffer is seeded at t0, so buffer[0] == buffer[-1] on the first step;
-    # a tau of 0 must still read as a passthrough there, not as "before the
-    # start of history".
-    _HOLD_LAST_ON_TIE = True
-
     @property
     def block_name(self):
         return "VariableTransportDelay"

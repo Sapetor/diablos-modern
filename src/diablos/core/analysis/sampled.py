@@ -16,7 +16,9 @@ def _controller(holder):
     ts = holder["ts"]
     params = deepcopy(holder["template"])
     params.update(_init_start_=True, dtime=ts)
-    if fn == "Zeroorderhold":
+    if fn == "Zeroorderhold" or (
+        fn == "Ratetransition" and params.get("transition_mode", "ZOH") in ("ZOH", "Sample")
+    ):
         return [], None, lambda x, u: (u[0], [])
     if fn in ("Pid", "PID"):
         fields = [key for gain, key in (("Ki", "_int"), ("Kd", "_d_state")) if params.get(gain)]
@@ -84,7 +86,8 @@ def sampled_map(model, initial, state_map, blocks, wiring, matrices):
     periods = {h["ts"] for h in model.sampled}
     if len(periods) != 1 or model.delays:
         raise ValueError(
-            "Sampled linearization requires one common sample time and no transport delays."
+            "Sampled linearization requires one common sample time and no transport delays. "
+            "A continuous model approximates a delay; a sampled one needs it as a DiscreteTranFn."
         )
     dt = periods.pop()
     if not np.isfinite(dt) or dt <= 0:

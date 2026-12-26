@@ -27,7 +27,11 @@ from diablos.core.i18n import tr
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.compile_cache import workspace_fingerprint
-from diablos.core.engine.compiled_delays import CompiledDelayError, is_delay_block
+from diablos.core.engine.compiled_delays import (
+    CompiledDelayError,
+    is_delay_block,
+    is_variable_delay,
+)
 from diablos.core.engine.compiler_kernels.discrete import (
     DISCRETE_FNS,
     is_sampled_block,
@@ -300,6 +304,8 @@ def replay_has_feedthrough(block, block_matrices) -> bool:
     """
     fn = canonical_fn(getattr(block, "block_fn", ""))
 
+    if is_variable_delay(block):
+        return True  # of its delay (port 1); see _replay_order
     if is_sampled_block(block) or is_delay_block(block):
         # A sampled block's output between instants is its held value; a
         # transport delay's is recorded history.
@@ -353,6 +359,8 @@ def _replay_order(current_blocks, current_lines, block_matrices, precomputed=())
             if is_feedthrough is None:
                 is_feedthrough = replay_has_feedthrough(dst_block, block_matrices)
                 feedthrough_by_dst[dst] = is_feedthrough
+            if is_feedthrough and is_variable_delay(dst_block):
+                is_feedthrough = line.dstport != 0  # its signal is read from history
         if is_feedthrough and line.srcblock in adj and dst not in precomputed:
             adj[line.srcblock].append(dst)
 
@@ -410,8 +418,17 @@ def replay_compiled_signals(engine, sol, current_blocks, current_lines, state_ma
     user_state_names = {b.name for b in sorted_blocks if b.name in state_map and is_user_dblock(b)}
 
     # block_executors was populated by compile_system; pure kernels never
-    # write the scratch dy vector.
+    # write the scratch dy vector. A rated TranFn/PID/... replays from its
+    # sampled holder, like the discrete blocks, not through its continuous handler.
     block_executors = getattr(engine.compiler, "block_executors", {})
+    kernel_executors = {
+        b.name: block_executors.get(b.name)
+        for b in sorted_blocks
+        if fn_by_name[b.name] in _KERNEL_REPLAY_FNS
+        or is_sampled_block(b)
+        or is_delay_block(b)
+        or b.name in user_state_names
+    }
     replay_dy = np.zeros(sol.y.shape[0])
     # The solve wrote its results on the fixed t_eval grid, so the spacing is
     # uniform; fall back to the engine's dt for a degenerate grid.
@@ -457,15 +474,7 @@ def replay_compiled_signals(engine, sol, current_blocks, current_lines, state_ma
                     recorder(run, block, inputs, i, t)
                 continue
 
-            # A rated TranFn/PID/... replays from its sampled holder, like the
-            # discrete blocks, not through its continuous handler.
-            kernel_replay = (
-                fn in _KERNEL_REPLAY_FNS
-                or is_sampled_block(block)
-                or is_delay_block(block)
-                or b_name in user_state_names
-            )
-            executor = block_executors.get(b_name) if kernel_replay else None
+            executor = kernel_executors.get(b_name)
             if executor is not None:
                 # The kernel reads its inputs from step.signals (same keys the
                 # replay uses) and writes its primary output there itself.
@@ -814,6 +823,12 @@ def run_compiled_simulation(
         sampled = list(getattr(model_func, "sampled", None) or [])
         prepare_sampled_run(sampled)
         size_sampled_outputs(model_func, sampled, float(t_span[0]), y0)
+        if delays is not None:
+            # One pass per delay is enough for a chain through sampled blocks.
+            for _ in delays.delays:
+                if not delays.find_widths(model_func, float(t_span[0]), y0):
+                    break
+                size_sampled_outputs(model_func, sampled, float(t_span[0]), y0)
         # A cached compile still holds the last run's relay modes.
         reset_mode_states(getattr(model_func, "mode_states", None), frozen=False)
         y0 = seed_initial_states(
@@ -922,11 +937,13 @@ def run_compiled_simulation(
                     if delays is not None:
                         delays.model_func = rhs
                         delay_hooks = {"on_segment_end": delays.finish}
+                        if delays.has_variable:
+                            delay_hooks["segment_limit"] = delays.segment_limit
                         fallback = _no_fixed_step_tail
                     logger.info(
                         f"Solving with {method} (rtol={rtol}, atol={atol}) between "
                         f"{len(breakpoints)} breakpoint(s): {len(sampled)} sampled block(s), "
-                        f"{len(taus)} transport delay(s)"
+                        f"{len(delays.delays) if delays is not None else 0} transport delay(s)"
                     )
                     sol = solve_with_events(
                         monitor.wrap(rhs),
@@ -1131,7 +1148,11 @@ def run_compiled_simulation(
         return False
 
     except Exception as e:
-        logger.error(f"Compiled simulation failed: {e}", exc_info=True)
+        # A delay the method of steps cannot follow is a limit, not a bug: the
+        # interpreter runs, and the traceback would only alarm.
+        logger.error(
+            f"Compiled simulation failed: {e}", exc_info=not isinstance(e, CompiledDelayError)
+        )
         # Surface the exception type/message so callers and the UI can tell
         # an internal bug (KeyError, shape mismatch, ...) apart from a
         # solver failure, instead of only seeing a generic False.

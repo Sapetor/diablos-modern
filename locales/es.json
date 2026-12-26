@@ -1298,6 +1298,7 @@
   "Transfer Function": "Función de transferencia",
   "Transfer function between blocks…": "Función de transferencia entre bloques…",
   "Transfer function:": "Función de transferencia:",
+  "Transport delays approximated (Padé, order {order}): {blocks}": "Retardos de transporte aproximados (Padé, orden {order}): {blocks}",
   "Transfer function: num={num}, den={den}": "Función de transferencia: num={num}, den={den}",
   "Transport Delay": "Retardo de transporte",
   "Transport Delay / Time Delay.\n\nDelays the input signal by a specified time amount.\ny(t) = u(t - Delay)\n\nParameters:\n- Time Delay: Amount of delay in seconds.\n- Initial Output: Output value before t < Delay.\n\nUsage:\nModels pipe flow, conveyor belts, or communication latency.": "Retardo de transporte / Retardo de tiempo.\n\nRetarda la señal de entrada una cantidad de tiempo especificada.\ny(t) = u(t - Delay)\n\nParámetros:\n- Time Delay: Cantidad de retardo en segundos.\n- Initial Output: Valor de salida antes de t < Delay.\n\nUso:\nModela el flujo en tuberías, cintas transportadoras o latencia de comunicación.",

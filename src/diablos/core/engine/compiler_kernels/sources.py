@@ -125,7 +125,9 @@ def events_step(ctx):
         def _pulse(t, y, signals, _half=half_period):
             return np.sin(np.pi * t / _half)
 
-        return [EventSpec(block=ctx.b_name, label="pulse_edge", func=_pulse)]
+        return [
+            EventSpec(block=ctx.b_name, label="pulse_edge", func=_pulse, edges=(0.0, half_period))
+        ]
     if step_type not in ("up", "down"):
         return []
     delay = float(ctx.params.get("delay", 0.0))
@@ -135,7 +137,16 @@ def events_step(ctx):
     def _g(t, y, signals, _delay=delay):
         return t - _delay
 
-    return [EventSpec(block=ctx.b_name, label="edge", func=_g, direction=1.0, monotonic=True)]
+    return [
+        EventSpec(
+            block=ctx.b_name,
+            label="edge",
+            func=_g,
+            direction=1.0,
+            monotonic=True,
+            edges=(delay, None),
+        )
+    ]
 
 
 @events("Ramp")
@@ -149,7 +160,16 @@ def events_ramp(ctx):
     def _g(t, y, signals, _delay=delay):
         return t - _delay
 
-    return [EventSpec(block=ctx.b_name, label="start", func=_g, direction=1.0, monotonic=True)]
+    return [
+        EventSpec(
+            block=ctx.b_name,
+            label="start",
+            func=_g,
+            direction=1.0,
+            monotonic=True,
+            edges=(delay, None),
+        )
+    ]
 
 
 @kernel("Ramp")
@@ -247,15 +267,17 @@ def events_wavegenerator(ctx):
         def _g(t, y, signals):
             return np.sin(np.pi * freq * t + phase / 2.0)
 
-        label = "sawtooth_edge"
+        label, period = "sawtooth_edge", 1.0 / abs(freq)
     else:
         # Square jumps and Triangle kinks both sit at arg = k*pi.
         def _g(t, y, signals):
             return np.sin(2.0 * np.pi * freq * t + phase)
 
         label = "square_edge" if waveform == "Square" else "triangle_kink"
+        period = 0.5 / abs(freq)
 
-    return [EventSpec(block=ctx.b_name, label=label, func=_g)]
+    edges = (-phase / (2.0 * np.pi * freq), period)
+    return [EventSpec(block=ctx.b_name, label=label, func=_g, edges=edges)]
 
 
 @events("Prbs")
@@ -273,7 +295,7 @@ def events_prbs(ctx):
     def _g(t, y, signals, _bt=bit_time):
         return np.sin(np.pi * t / _bt)
 
-    return [EventSpec(block=ctx.b_name, label="bit_edge", func=_g)]
+    return [EventSpec(block=ctx.b_name, label="bit_edge", func=_g, edges=(0.0, bit_time))]
 
 
 @kernel("Impulse")

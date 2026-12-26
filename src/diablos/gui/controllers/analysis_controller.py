@@ -508,6 +508,15 @@ class AnalysisController:
                     port=port + 1,
                 )
             )
+        pade = lin_res.get("pade")
+        if pade:
+            lines.append(
+                tr(
+                    "Transport delays approximated (Padé, order {order}): {blocks}",
+                    order=pade["order"],
+                    blocks=", ".join(f"{k} = {v:.6g} s" for k, v in pade["delays"].items()),
+                )
+            )
         if result["sample_time"]:
             lines.append(tr("Sample period (s): {dt}", dt=result["sample_time"]))
             verdict = {

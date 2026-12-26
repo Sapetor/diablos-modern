@@ -21,6 +21,7 @@ def _dsim(rk45=False, sim_dt=0.1, execution_time=1.0, blocks=()):
     """A DSim shell with a mocked engine: no GUI, no real blocks."""
     d = DSim.__new__(DSim)
     d.engine = MagicMock()
+    d.engine.publish_delayed_outputs.return_value = False
     d.engine.time_step = 0.0
     d.engine.rk_counter = 0
     d.engine.rk45_len = rk45
@@ -223,7 +224,7 @@ class TestExecuteReadyBlock:
         d.engine.execute_block.assert_called_once_with(g)
         d.engine.update_global_list.assert_called_once_with("g", h_value=0)
         assert g.computed_data is True
-        d.engine.propagate_outputs.assert_called_once_with(g, out)
+        d.engine.propagate_result.assert_called_once_with(g, out)
         d.engine.sync_integrator_output.assert_not_called()
 
     def test_sink_does_not_propagate(self):
@@ -290,6 +291,7 @@ class TestRunHierarchyPasses:
                     consumer.data_received += 1
 
         d.engine.propagate_outputs.side_effect = propagate
+        d.engine.propagate_result.side_effect = propagate
 
     def test_within_level_reordering(self):
         # b consumes a but precedes it in the list; the inner repeat picks it up.

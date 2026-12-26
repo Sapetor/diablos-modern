@@ -14,8 +14,11 @@ from diablos.core.engine.compiler_kernels import BuildContext, build_events, get
 from diablos.core.engine.compiled_delays import (
     DelayHistory,
     build_delay,
+    delay_events,
     delay_time,
+    instantaneous_inputs,
     is_delay_block,
+    is_variable_delay,
 )
 from diablos.core.engine.compiled_loops import make_loop_executor, order_units
 from diablos.core.engine.compiler_kernels.discrete import (
@@ -23,6 +26,7 @@ from diablos.core.engine.compiler_kernels.discrete import (
     build_sampled,
     is_sampled_block,
     is_strictly_proper,
+    own_clock_refusal,
     sample_rate,
 )
 from diablos.core.engine.block_params import runtime_params
@@ -387,8 +391,13 @@ def _execution_groups(sorted_order, block_matrices, input_map=None):
         fn = canonical_fn(b.block_fn)
         # A sampled block reads only its held output inside the RHS, so it is
         # a source there; its inputs matter only at sample instants. A
-        # transport delay reads only recorded history (compiled_delays).
-        if fn in SOURCE_FNS or is_sampled_block(b) or is_delay_block(b):
+        # transport delay reads only recorded history (compiled_delays); a
+        # variable one needs its delay first, so it stays in the middle group.
+        if (
+            fn in SOURCE_FNS
+            or is_sampled_block(b)
+            or (is_delay_block(b) and not is_variable_delay(b))
+        ):
             source_names.add(b.name)
         elif _is_d0_state_block(b, fn, block_matrices):
             d0_names.add(b.name)
@@ -424,8 +433,10 @@ def _sampled_feeders(sampled_blocks, blocks, input_map, block_matrices):
 
     def passes_through(name):
         b = by_name.get(name)
-        if b is None or name in sampled_names or is_delay_block(b):
+        if b is None or name in sampled_names:
             return False
+        if is_delay_block(b):
+            return is_variable_delay(b)  # its delay; its signal is not in input_map
         return not _is_d0_state_block(b, canonical_fn(b.block_fn), block_matrices)
 
     preds = {name: set() for name in sampled_names}
@@ -482,7 +493,8 @@ def sampled_cycle(blocks, lines):
         fn = canonical_fn(block.block_fn)
         if fn in ("TransferFcn", "StateSpace") and not is_sampled_block(block):
             matrices[block.name] = STATE_ALLOCATORS[fn](block, runtime_params(block))[2]
-    feeders = _sampled_feeders(sampled, blocks, _build_input_map(blocks, lines), matrices)
+    input_map = instantaneous_inputs(blocks, _build_input_map(blocks, lines))
+    feeders = _sampled_feeders(sampled, blocks, input_map, matrices)
     loops = cyclic_components([b.name for b in sampled], feeders)
     return loops[0] if loops else []
 
@@ -831,14 +843,16 @@ class SystemCompiler:
             # A transport delay compiles by the method of steps
             # (src/diablos/core/engine/compiled_delays.py): every k*tau is a breakpoint.
             if is_delay_block(block):
-                tau = delay_time(block)
-                if not tau > 0:
+                # The linearizer (allow_discrete False) replaces it by a Pade
+                # approximation (diablos.core.analysis.pade).
+                if is_variable_delay(block):
+                    if allow_discrete and not self.zero_crossing_enabled:
+                        return self._not_compilable(
+                            block, "a variable delay needs zero-crossing detection, which is off"
+                        )
+                elif not delay_time(block) > 0:
                     return self._not_compilable(
                         block, "its delay is not positive, so it would read its own input"
-                    )
-                if not allow_discrete:
-                    return self._not_compilable(
-                        block, "a transport delay has no finite-dimensional linearization"
                     )
                 self.last_has_delay = True
                 continue
@@ -855,10 +869,7 @@ class SystemCompiler:
                 # (diablos.core.engine.compiler_kernels.discrete). The rate must be
                 # resolved by now -- engine init has propagated inherited
                 # rates onto effective_sample_time.
-                rate = getattr(block, "effective_sample_time", -1.0)
-                if not (isinstance(rate, (int, float)) and rate > 0):
-                    rate = _declared_sample_time(block)
-                if not rate > 0:
+                if not sample_rate(block) > 0:
                     return self._not_compilable(
                         block, "its sample time is unresolved, so it steps once per solver step"
                     )
@@ -870,9 +881,11 @@ class SystemCompiler:
                 return self._not_compilable(
                     block, "random updates need a positive sample_time for the hybrid solver"
                 )
+            refusal = own_clock_refusal(block)
+            if refusal:
+                return self._not_compilable(block, refusal)
             if _declared_sample_time(block) > 0:
-                # A rated block with no sampled form (FirstOrderHold,
-                # RateTransition and anything else outside RATED_FNS).
+                # A rated block with no sampled form (anything outside RATED_FNS).
                 return self._not_compilable(
                     block, "it has a discrete sample time and no sampled kernel"
                 )
@@ -1036,7 +1049,10 @@ class SystemCompiler:
                 logger.debug("Zero-crossing disabled on block %s by its own param", ctx.b_name)
                 continue
             try:
-                built = list(build_events(ctx))
+                if is_variable_delay(block):
+                    built = delay_events(ctx, self._delay_history)
+                else:
+                    built = list(build_events(ctx))
                 for spec in built:
                     if spec.state_reset:
                         spec.feedback = _reset_has_feedback(ctx.b_name, input_map)
@@ -1084,15 +1100,15 @@ class SystemCompiler:
 
         input_map = _build_input_map(blocks, lines)
         state_map, block_matrices, y0 = _allocate_states(blocks)
+        # The inputs each block needs within one evaluation: the order follows these.
+        needs = instantaneous_inputs(blocks, input_map)
 
         # Ordering waits until the states are allocated because the D matrices
         # decide which state blocks are feedthrough (middle) vs D=0 (last).
-        sources, middle, d0_state_blocks = _execution_groups(
-            sorted_order, block_matrices, input_map
-        )
+        sources, middle, d0_state_blocks = _execution_groups(sorted_order, block_matrices, needs)
         # Algebraic loops in the middle group run as one solved unit each, in
         # the position a single block would take (src/diablos/core/engine/compiled_loops.py).
-        units = order_units(middle, input_map)
+        units = order_units(middle, needs)
         middle = [b for unit in units for b in (unit if isinstance(unit, list) else [unit])]
         sorted_order = sources + middle + d0_state_blocks
 
@@ -1104,7 +1120,7 @@ class SystemCompiler:
             if isinstance(unit, list):
                 loops.append([b.name for b in unit])
                 execution_sequence.append(
-                    make_loop_executor(unit, [executors[b.name] for b in unit], input_map)
+                    make_loop_executor(unit, [executors[b.name] for b in unit], needs)
                 )
             else:
                 execution_sequence.append(executors[unit.name])
@@ -1143,12 +1159,16 @@ class SystemCompiler:
         sampled = [b for b in sources if is_sampled_block(b)]
         model_func.sampled = [
             self._mode_registry[b.name]
-            for b in _sample_update_order(sampled, sorted_order, input_map, block_matrices)
+            for b in _sample_update_order(sampled, sorted_order, needs, block_matrices)
         ]
         d0_names = {b.name for b in d0_state_blocks}
         for block in sampled:
             self._mode_registry[block.name]["upstream"] = _upstream_names(
-                block.name, set(model_func.source_names), d0_names, input_map
+                block.name, set(model_func.source_names), d0_names, needs
+            )
+        for delay in history.delays:
+            delay.upstream = frozenset(
+                _upstream_names(delay.name, set(model_func.source_names), d0_names, input_map)
             )
         if model_func.event_specs:
             logger.debug(

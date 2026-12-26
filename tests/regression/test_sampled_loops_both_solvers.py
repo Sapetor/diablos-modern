@@ -31,8 +31,8 @@ def _run(tmp_path, blocks, wires, fast, sim_time=1.0, sim_dt=0.05):
     for i, (name, fn, params, *ports) in enumerate(blocks):
         kwargs = {"in_ports": ports[0], "out_ports": ports[1]} if ports else {}
         ids[name] = b.add_block(fn, 100 + 120 * i, 100, name=name, params=params, **kwargs)
-    for src, dst, port in wires:
-        b.connect(ids[src], 0, ids[dst], port)
+    for src, dst, port, *src_port in wires:
+        b.connect(ids[src], *(src_port or [0]), ids[dst], port)
     path = tmp_path / "loop.diablos"
     b.save(str(path))
     dsim, _ = load_diagram(str(path))

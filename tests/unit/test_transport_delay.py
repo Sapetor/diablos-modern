@@ -20,7 +20,7 @@ class TestTransportDelay:
         assert len(block.outputs) == 1
 
     def test_zero_delay_passthrough(self):
-        """With delay=0, output should equal input after buffer builds."""
+        """With delay=0, the output equals the input from the first sample on."""
         from diablos.blocks.transport_delay import TransportDelayBlock
 
         block = TransportDelayBlock()
@@ -28,8 +28,7 @@ class TestTransportDelay:
 
         # First call - initialization
         result = block.execute(0.0, {0: np.array([1.0])}, params)
-        # With zero delay but only one sample, should return initial value
-        assert result[0][0] == 0.0
+        assert result[0][0] == 1.0
 
         # Second call - now we have two samples for interpolation
         result = block.execute(0.01, {0: np.array([2.0])}, params)
@@ -205,12 +204,10 @@ class TestTransportDelay:
 
             target_time = t - delay
 
-            # Before the delay has elapsed: initial_value (1,). From t = delay on,
-            # where the first recorded sample is due: the vector (3,).
+            # The initial value is as wide as the signal: a Demux may follow.
+            assert result[0].shape == (3,)
             if target_time < -1e-12:
-                assert result[0].shape == (1,)
-            elif i > 5:  # After enough buffer built up and target_time > time_buffer[0]
-                assert result[0].shape == (3,)
+                assert np.all(result[0] == 0.0)
 
         # Check final delayed output
         t_final = 0.15

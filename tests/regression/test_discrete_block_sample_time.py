@@ -67,9 +67,9 @@ def _run(upstream_ts, block_ts, sim_dt, sim_time=1.0):
 def _distinct(values):
     """The staircase's successive levels, i.e. one entry per actual sample."""
     out = []
-    for v in values:
+    for v in np.round(np.asarray(values, dtype=float), 9):
         if not out or v != out[-1]:
-            out.append(round(float(v), 9))
+            out.append(float(v))
     return out
 
 

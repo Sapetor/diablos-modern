@@ -99,8 +99,9 @@ jobs:
         # Coverage is reported (term-missing) but not gated on a threshold.
         # --junitxml gives a machine-readable per-test record, uploaded below so
         # a failure can be inspected without scrolling the raw job log.
+        # -n auto (pytest-xdist) runs one process per core.
         run: >-
-          pytest tests/
+          pytest tests/ -n auto --dist worksteal
           --timeout=120 --timeout-method=signal
           --cov=diablos --cov-report=term-missing
           --junitxml=junit/test-results-${{ matrix.python-version }}.xml
@@ -195,7 +196,7 @@ jobs:
         # SIGALRM does not exist on Windows, so pytest-timeout uses threads.
         # No coverage here: the Linux legs report it.
         run: >-
-          pytest tests/
+          pytest tests/ -n auto --dist worksteal
           --timeout=120 --timeout-method=thread
           --junitxml=junit/test-results-windows.xml
 

@@ -89,6 +89,8 @@ for 2e-12. Acceptance: `scripts/benchmarks/pathsim/s1_sampled_data.py`.
   solver step with `sampling_time = -1` and sample on their own parameter;
   FOH ramps between samples (no held output) and RateTransition's Average
   mode averages over solver steps, so neither fits the holder pattern.
+  (Done 2026-12-26 for FOH and the ZOH, Sample and Filter modes, at the rate
+  of that parameter; Average and Linear stay on the interpreter.)
 - **Phase 3** (done 2026-10-10): `Function` expression kernel (`19497e1`,
   S1b acceptance: 2.2e-13 in 1.4 s); algebraic loops inside the compiled RHS
   (`lib/engine/compiled_loops.py`): each cycle of middle-group blocks is one

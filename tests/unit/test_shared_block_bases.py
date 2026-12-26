@@ -7,8 +7,7 @@ Four families of blocks used to carry copy-pasted bodies:
   the ``_process_input -> _compute_output -> _update_state -> _format_output``
   sequence; it now lives in ``StateSpaceBaseBlock._step``.
 * ``TransportDelay``/``VariableTransportDelay`` repeated the history-buffer
-  interpolation; it now lives in ``DelayBufferBlock._interpolate``, with the
-  one genuine difference between them selected by ``_HOLD_LAST_ON_TIE``.
+  interpolation; it now lives in ``DelayBufferBlock._interpolate``.
 * the five analysis markers repeated a purple, single-input, zero-output,
   inert-``execute`` declaration; it now lives in ``AnalysisMarkerBlock``.
 * ``Goto``/``From`` repeated the tag parameter pair and the pass-through
@@ -140,39 +139,29 @@ class TestDiscreteSampleGating:
 
 
 @pytest.mark.unit
-class TestDelayBufferTieBreak:
-    """``_HOLD_LAST_ON_TIE`` is the only behavioural difference between the two
-    delay blocks; it decides what a request answers when every recorded
-    timestamp is equal (the interpreter's four RK4 sub-steps at a fixed t)."""
+class TestDelayBuffer:
+    """Reads of the shared ``(time, value)`` history."""
 
-    def test_fixed_delay_reports_the_initial_value_on_a_tie(self):
+    def _blocks(self):
         from diablos.blocks.transport_delay import TransportDelayBlock
-
-        block = TransportDelayBlock()
-        assert block._HOLD_LAST_ON_TIE is False
-        buf_t, buf_v = [1.0, 1.0], [np.array([7.0]), np.array([9.0])]
-
-        out = block._interpolate(buf_t, buf_v, 1.0, initial_value=-1.0)
-
-        assert out == pytest.approx([-1.0])
-
-    def test_variable_delay_holds_the_newest_sample_on_a_tie(self):
         from diablos.blocks.variable_transport_delay import VariableTransportDelayBlock
 
-        block = VariableTransportDelayBlock()
-        assert block._HOLD_LAST_ON_TIE is True
+        return TransportDelayBlock(), VariableTransportDelayBlock()
+
+    def test_the_newest_of_several_samples_at_one_instant_counts(self):
+        """The interpreter's RK4 sub-steps record several samples at a fixed t."""
         buf_t, buf_v = [1.0, 1.0], [np.array([7.0]), np.array([9.0])]
+        for block in self._blocks():
+            assert block._interpolate(buf_t, buf_v, 1.0, initial_value=-1.0) == pytest.approx([9.0])
 
-        out = block._interpolate(buf_t, buf_v, 1.0, initial_value=-1.0)
-
-        assert out == pytest.approx([9.0])
+    def test_the_initial_value_is_as_wide_as_the_signal(self):
+        for block in self._blocks():
+            out = block._interpolate([1.0], [np.array([7.0, 8.0])], 0.5, initial_value=-1.0)
+            assert out == pytest.approx([-1.0, -1.0])
 
     def test_both_interpolate_linearly_between_bracketing_samples(self):
-        from diablos.blocks.transport_delay import TransportDelayBlock
-        from diablos.blocks.variable_transport_delay import VariableTransportDelayBlock
-
         buf_t, buf_v = [0.0, 1.0], [np.array([0.0]), np.array([10.0])]
-        for block in (TransportDelayBlock(), VariableTransportDelayBlock()):
+        for block in self._blocks():
             out = block._interpolate(buf_t, buf_v, 0.25, initial_value=-1.0)
             assert out == pytest.approx([2.5])
 

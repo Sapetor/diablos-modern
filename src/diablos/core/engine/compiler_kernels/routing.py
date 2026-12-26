@@ -26,6 +26,8 @@ def build_mux(ctx):
                 vals.append(signals.get(src, 0.0))
             else:
                 vals.append(0.0)
+        if any(map(np.ndim, vals)):
+            vals = np.concatenate([np.ravel(v) for v in vals])
         signals[b_name] = np.array(vals)
 
     return exec_mux

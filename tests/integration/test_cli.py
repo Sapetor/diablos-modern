@@ -260,6 +260,16 @@ class TestCliHonorsFileSolverSettings:
         assert diag["rtol"] == 1e-5
         assert diag["atol"] == 1e-8
 
+    def test_a_loaded_diagram_already_has_them(self, qapp, make_ode_diagram):
+        """Runs started from ``load_diagram`` used the defaults: the stiff Van der
+        Pol example, saved with Radau, then took minutes instead of half a second."""
+        path = make_ode_diagram(solver_method="Radau", rtol=1e-6, atol=1e-8)
+        dsim, _params = cli.load_diagram(path)
+
+        assert (dsim.solver_method, dsim.rtol, dsim.atol) == ("Radau", 1e-6, 1e-8)
+        assert dsim.run_tuning_simulation(1.0, 0.1) == (True, "")
+        assert self._diagnostics(dsim)["method_used"] == "Radau"
+
     def test_file_zero_crossing_off_reaches_the_engine(self, qapp, make_ode_diagram):
         path = make_ode_diagram(zero_crossing=False)
         dsim = cli.run_diagram(path)

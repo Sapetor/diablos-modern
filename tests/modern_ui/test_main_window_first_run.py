@@ -22,6 +22,7 @@ Run with:
 
 import pytest
 from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import QApplication
 
 import diablos.gui.main_window as main_window
 from diablos.gui.main_window import FIRST_RUN_WELCOME_MESSAGE
@@ -48,8 +49,13 @@ def isolated_settings(tmp_path, monkeypatch):
 
     Every ``QSettings("DiaBloS", "DiaBloS")`` constructed inside the module is
     rerouted to ``tmp_path/diablos.ini`` so the real user config is untouched and
-    each test starts from a clean (flag-absent) slate.
+    each test starts from a clean (flag-absent) slate. Windows that are still
+    open, this module's or another's, must not run their own delayed welcome
+    against it.
     """
+    for widget in QApplication.topLevelWidgets():
+        for timer in getattr(widget, "_startup_timers", ()):
+            timer.stop()
     ini_path = str(tmp_path / "diablos.ini")
     monkeypatch.setattr(
         main_window,
@@ -89,6 +95,13 @@ class TestFirstRunWelcome:
         # Second call: flag now set -> no-op (no extra toast).
         window._maybe_show_first_run_welcome()
         assert len(spy.calls) == 1
+
+    def test_a_closed_window_shows_no_welcome(self, qapp, isolated_settings, monkeypatch):
+        """Its timer used to fire later and set the flag during another test."""
+        w = main_window.ModernDiaBloSWindow()
+        assert any(timer.isActive() for timer in w._startup_timers)
+        w.close()
+        assert not any(timer.isActive() for timer in w._startup_timers)
 
     def test_idempotent_across_many_calls(self, window, isolated_settings, monkeypatch):
         spy = _ToastSpy()

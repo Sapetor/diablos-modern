@@ -52,7 +52,7 @@ def build_sum(ctx):
         res = 0.0
         for src, mul in ops:
             val = signals.get(src, 0.0) if src else 0.0
-            res += val * mul
+            res = res + val * mul  # not in place: a vector may follow a 1-element array
         signals[b_name] = res
 
     return exec_sum
@@ -137,7 +137,7 @@ def build_sgprod(ctx):
         if baked_srcs:
             for src in baked_srcs:
                 if src:
-                    res *= signals.get(src, 0.0)
+                    res = res * signals.get(src, 0.0)
                 else:
                     res *= 0.0  # Connected to 0
         else:
@@ -162,7 +162,7 @@ def build_product(ctx):
             op = _ops[i] if i < len(_ops) else "*"
             val = signals.get(src, 0.0) if src else 0.0
             if op == "*":
-                res *= val
+                res = res * val
             elif op == "/":
                 # Element-wise so vector divisors work (`if val != 0` is
                 # ambiguous on an array). Mirror Product.execute() / the

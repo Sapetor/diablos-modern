@@ -452,6 +452,8 @@ def fit_channels(parts, widths):
         when a port became wider, the index that rearranges the recorded
         samples, ``recorded[:, columns]``; otherwise None.
     """
+    if [part.size for part in parts] == widths:
+        return np.concatenate(parts).astype(float, copy=False), widths, None
     new_widths = [p.size if w == 1 else w for p, w in zip(parts, widths)]
     row = np.zeros(sum(new_widths))
     start = 0

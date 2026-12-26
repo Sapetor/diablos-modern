@@ -463,8 +463,10 @@ See also: [Analysis & Experiments](../user-guide/analysis.md#lqr-design).
 Input-driven transport delay: `y(t) = u(t - τ(t))`.
 
 Like `TransportDelay`, but the delay τ arrives at runtime on the second input
-port instead of being a fixed parameter. τ is clamped to `[0, max_delay]`, and a
-`(time, value)` history buffer is interpolated linearly for sub-sample accuracy.
+port instead of being a fixed parameter. τ is clamped to `[0, max_delay]`. The
+fast solver reads the recorded history at the accuracy of the solve; when τ falls
+below one time step, the interpreter runs the diagram and interpolates a
+`(time, value)` buffer linearly.
 
 Usage:
 Variable network latency, transport lag that depends on a flow rate, or a

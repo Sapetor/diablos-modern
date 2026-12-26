@@ -124,10 +124,11 @@ class SumBlock(BaseBlock):
 
                 input_value = np.atleast_1d(inputs[i])
 
+                # Not in place: a vector may follow a 1-element array.
                 if sign == "+":
-                    suma += input_value
+                    suma = suma + input_value
                 elif sign == "-":
-                    suma -= input_value
+                    suma = suma - input_value
 
             return {0: suma}
         except (ValueError, TypeError) as e:

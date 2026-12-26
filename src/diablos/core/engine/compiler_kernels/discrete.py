@@ -3,10 +3,11 @@
 A discrete block (ZeroOrderHold, DiscreteTranFn, DiscreteStateSpace), or a
 continuous one given a rate (TranFn, StateSpace, PID, Integrator, Derivative
 with ``sampling_time > 0``, which the interpreter runs only at its instants,
-discretized over ``dtime = Ts``), holds its output between sample instants, so
-inside the ODE right-hand side it is a pure
-read of a per-compile *holder*: a source, as far as the RHS is concerned.  The
-holder changes only at sample instants, where the runner calls
+discretized over ``dtime = Ts``), or a RateTransition that samples at its output
+instants, holds its output between sample instants, so inside the ODE right-hand
+side it is a pure read of a per-compile *holder*: a source, as far as the RHS is
+concerned.  A FirstOrderHold follows a ramp instead, whose slope is in its holder
+too.  The holder changes only at sample instants, where the runner calls
 :func:`sample_update` (see ``diablos.core.engine.zero_crossing.solve_with_events``,
 ``breakpoints``).
 
@@ -28,7 +29,7 @@ import copy
 import numpy as np
 from scipy import signal
 
-from diablos.blocks.input_helpers import SAMPLE_TIME_EPS
+from diablos.blocks.input_helpers import SAMPLE_TIME_EPS, safe_float
 from diablos.core.engine.block_names import canonical_fn
 from diablos.core.engine.block_params import runtime_params
 from diablos.core.engine.compiler_kernels import kernel
@@ -38,9 +39,7 @@ from diablos.core.user_blocks import is_user_block
 DISCRETE_FNS = frozenset({"Zeroorderhold", "Discretetranfn", "Discretestatespace"})
 
 #: Continuous blocks that become sampled when given a rate (``sampling_time >
-#: 0``, or inheriting one). FirstOrderHold and RateTransition stay out: they run
-#: every solver step on their own internal schedule, and FOH ramps between
-#: samples instead of holding.
+#: 0``, or inheriting one).
 RATED_FNS = frozenset({"TransferFcn", "StateSpace", "PID", "Pid", "Integrator", "Deriv"})
 
 
@@ -49,8 +48,54 @@ RATED_FNS = frozenset({"TransferFcn", "StateSpace", "PID", "Pid", "Integrator", 
 STOCHASTIC_FNS = frozenset({"Noise", "Randomsource", "Packetloss", "Networkchannel"})
 
 
+#: Blocks that keep a sample clock of their own (``input_sample_time``,
+#: ``output_sample_time``) while the interpreter calls them at every step.
+OWN_CLOCK_FNS = frozenset({"Firstorderhold", "Ratetransition"})
+
+
+def own_clock(fn, params, rate=-1.0):
+    """``(period, reason)`` of a block in :data:`OWN_CLOCK_FNS`: the reason is
+    None, or why it cannot run as a sampled holder. ``rate`` is its resolved
+    ``sampling_time``."""
+    if rate > 0:
+        return -1.0, "it has a sample time on top of its own sample clock"
+    if fn == "Firstorderhold":
+        default, name = 0.1, "input_sample_time"
+        period = safe_float(params.get(name, params.get("sampling_time", default)), default)
+        period = default if period < 0 else period  # as FirstOrderHoldBlock.execute
+    else:
+        name = "output_sample_time"
+        period = safe_float(params.get(name, 0.1), 0.0)
+        mode = str(params.get("transition_mode", "ZOH"))
+        if mode not in ("ZOH", "Sample", "Filter"):
+            return -1.0, f"its {mode} mode uses the input at every solver step"
+    if not (np.isfinite(period) and period > 0):
+        return -1.0, f"its {name} is not positive"
+    return period, None
+
+
+def _own_clock(block):
+    return own_clock(canonical_fn(block.block_fn), runtime_params(block), _resolved_rate(block))
+
+
+def own_clock_refusal(block):
+    """Why a FirstOrderHold or RateTransition needs the interpreter, or None."""
+    return _own_clock(block)[1] if _has_own_clock(block) else None
+
+
+def _has_own_clock(block) -> bool:
+    # A custom block with the same name must still pass the user-kernel gate.
+    return canonical_fn(getattr(block, "block_fn", "")) in OWN_CLOCK_FNS and not is_user_block(
+        type(getattr(block, "block_instance", None))
+    )
+
+
 def sample_rate(block) -> float:
     """The block's resolved rate (> 0) or its declared one; <= 0 means none."""
+    return _own_clock(block)[0] if _has_own_clock(block) else _resolved_rate(block)
+
+
+def _resolved_rate(block) -> float:
     rate = getattr(block, "effective_sample_time", -1.0)
     if isinstance(rate, (int, float)) and rate > 0:
         return float(rate)
@@ -69,6 +114,8 @@ def is_sampled_block(block) -> bool:
         # A custom block with the same name must still pass the user-kernel gate.
         instance = getattr(block, "block_instance", None)
         return not is_user_block(type(instance)) and sample_rate(block) > 0
+    if _has_own_clock(block):
+        return sample_rate(block) > 0
     return fn in RATED_FNS and sample_rate(block) > 0
 
 
@@ -134,7 +181,12 @@ def build_sampled(ctx):
         for port, value in outs.items():
             signals[_signal_key(b_name, port)] = value
 
-    return exec_sampled
+    def exec_ramp(t, y, dy_vec, signals, _holder=holder):
+        outs = _holder["mode"] or _holder["blank"]
+        # A FirstOrderHold extrapolates from its last sample until the next one.
+        signals[b_name] = outs[0] + outs["slope"] * (t - outs["t"]) if outs else 0.0
+
+    return exec_ramp if ctx.fn == "Firstorderhold" else exec_sampled
 
 
 def prepare_sampled_run(sampled):
@@ -167,8 +219,11 @@ def is_sampled(holder):
 def _rearm(params, t):
     """Make the block's own schedule due at ``t``: every call from the runner
     is a sample instant."""
-    if not params.get("_init_start_", True) and "_next_sample_time_" in params:
-        params["_next_sample_time_"] = min(float(params["_next_sample_time_"]), float(t))
+    if params.get("_init_start_", True):
+        return
+    for key in ("_next_sample_time_", "_next_output_time_"):
+        if key in params:
+            params[key] = min(float(params[key]), float(t))
 
 
 def _latch(holder, out):
@@ -237,6 +292,18 @@ def sample_update(holder, t, signals):
         # reports a copy of the advanced state.
         params["output"] = np.array(params["mem"], copy=True)
     _latch(holder, held or out)
+    if canonical_fn(block.block_fn) == "Firstorderhold":
+        holder["mode"].update(_ramp(params))
+
+
+def _ramp(params):
+    """Time and slope of a FirstOrderHold's extrapolation after a sample."""
+    t = params["_sample_time_curr_"]
+    slope = np.zeros_like(np.asarray(params["_value_curr_"], dtype=float))
+    if t > params["_sample_time_prev_"]:
+        rise = np.subtract(params["_value_curr_"], params["_value_prev_"], dtype=float)
+        slope = rise / (t - params["_sample_time_prev_"])
+    return {"t": np.asarray(t, dtype=float), "slope": slope}
 
 
 def _checked(block, t, out):

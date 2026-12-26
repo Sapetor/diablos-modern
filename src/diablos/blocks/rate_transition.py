@@ -264,13 +264,7 @@ class RateTransitionBlock(BaseBlock):
 
                 elif mode == "Filter":
                     alpha = min(1.0, max(0.01, 2.0 * np.pi * filter_cutoff * output_sample_time))
-                    prev_filter = params["_filter_state_"]
-                    if isinstance(val, np.ndarray):
-                        if not isinstance(prev_filter, np.ndarray):
-                            prev_filter = np.zeros_like(val)
-                        output_val = alpha * val + (1 - alpha) * prev_filter
-                    else:
-                        output_val = alpha * float(val) + (1 - alpha) * float(prev_filter)
+                    output_val = alpha * val + (1 - alpha) * params["_filter_state_"]
                     params["_filter_state_"] = output_val
 
                 else:
