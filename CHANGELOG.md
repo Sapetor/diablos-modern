@@ -21,6 +21,7 @@ All notable changes to DiaBloS will be documented in this file.
 - A run that fails on the fast solver and then completes on the interpreter is no longer reported as failed. The status bar and the property panel show why the fast solver failed, and the traces keep their first sample.
 - Digital loops through a NetworkChannel with a positive minimum delay give the values of their difference equations on the fast solver. The loop used to carry one extra sample of delay.
 - A Hysteresis block now switches on the fast solver when its input jumps over a threshold: behind a state reset, a sampled block, a Step or another Hysteresis block. It used to keep its mode, with no warning. With a fixed-step solver in a sampled diagram, a Scope on the relay now shows the switches between sample instants.
+- Security: an exported Python script no longer runs code hidden in a block name, Scope label, title or file name of the diagram. Such text used to enter the script unescaped, in 1.2.0 too. Export again any script made from a diagram you did not create.
 - Fix Step blocks of type `down`, `pulse` and `constant` on the fast solver and in exported Python scripts. All three used to give the output of an `up` step, with no warning. Rerun any fast-solver simulation that used them. Export refuses `pulse`.
 - A Scope on a Hysteresis block keeps showing its switches after an operating-point search or a linearization.
 - A second run of a diagram with a RateLimiter behind a Hysteresis block starts from the same value as the first.

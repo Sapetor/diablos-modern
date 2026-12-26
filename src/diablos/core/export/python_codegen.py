@@ -61,6 +61,7 @@ Only the block families that can be emitted faithfully are supported (see
 listing the offending blocks rather than emitting broken code.
 """
 
+import json
 import keyword
 import logging
 import math
@@ -252,6 +253,22 @@ def _array_literal(arr: np.ndarray) -> str:
     return "np.array({})".format(_nest(arr))
 
 
+# Names, labels and titles come from the diagram file, which someone else may
+# have written. Every one of them enters the script through one of these two.
+
+
+def _str_literal(text: Any) -> str:
+    """Format text as a double-quoted Python string literal."""
+    # A JSON string is a Python literal with the same value.
+    return json.dumps(str(text), ensure_ascii=False)
+
+
+def _plain_text(text: Any) -> str:
+    """Text for a comment or docstring: one line, and nothing that can end either."""
+    text = str(text).replace("\\", "/").replace('"', "'")
+    return "".join(ch if ch.isprintable() else " " for ch in text)
+
+
 # --------------------------------------------------------------------------
 # Name allocation
 # --------------------------------------------------------------------------
@@ -386,8 +403,10 @@ class _Block:
     def title(self) -> str:
         """Human-readable ``Gain 'Kp' (gain2)`` style tag for comments."""
         if self.label and self.label != self.name:
-            return "{} '{}' ({})".format(self.raw_fn, self.label, self.name)
-        return "{} ({})".format(self.raw_fn, self.name)
+            title = "{} '{}' ({})".format(self.raw_fn, self.label, self.name)
+        else:
+            title = "{} ({})".format(self.raw_fn, self.name)
+        return _plain_text(title)
 
 
 def _exec_params_stale(exec_params: Dict[str, Any], params: Dict[str, Any], workspace) -> bool:
@@ -2010,7 +2029,9 @@ class PythonCodeGenerator:
                 '    held = s["out"]  # the output before this sample\'s update',
                 '    if s["mem"].shape != u.shape:',
                 '        if s["mem"].size != 1:',
-                '            raise RuntimeError("{}: input dimension mismatch")'.format(blk.name),
+                "            raise RuntimeError({})".format(
+                    _str_literal(blk.name + ": input dimension mismatch")
+                ),
                 '        s["mem"] = np.full(u.shape, s["mem"].item())',
                 '    s["mem"] = s["mem"] + {}  # method {}'.format(step, method),
                 '    s["prev"] = u',
@@ -2070,7 +2091,9 @@ class PythonCodeGenerator:
             '    held = s["aux"] if stage else s["out"]',
             '    if s["mem"].shape != u.shape:',
             '        if s["mem"].size != 1:',
-            '            raise RuntimeError("{}: input dimension mismatch")'.format(blk.name),
+            "            raise RuntimeError({})".format(
+                _str_literal(blk.name + ": input dimension mismatch")
+            ),
             '        s["mem"] = np.full(u.shape, s["mem"].item())',
             '    s["K"][stage] = {} * u'.format(ts),
             '    k1, k2, k3, k4 = s["K"]',
@@ -2192,7 +2215,7 @@ class PythonCodeGenerator:
 
         n_blocks = len(self._blocks)
         n_lines = len(self._lines)
-        diagram = os.path.basename(str(self.diagram_name))
+        diagram = _plain_text(os.path.basename(str(self.diagram_name)))
         script_name = (os.path.splitext(diagram)[0] or "model") + ".py"
 
         add('"""Standalone simulation exported from DiaBloS Modern.')
@@ -2787,11 +2810,11 @@ class PythonCodeGenerator:
         ]
         for spec in specs:
             sources = ", ".join(('"{}"'.format(s) if s else "None") for s in spec["sources"]) or ""
-            labels = ", ".join('"{}"'.format(lab) for lab in spec["labels"])
+            labels = ", ".join(_str_literal(lab) for lab in spec["labels"])
             src += [
                 "    {",
-                '        "name": "{}",'.format(spec["name"]),
-                '        "title": "{}",'.format(spec["title"].replace('"', "'")),
+                '        "name": {},'.format(_str_literal(spec["name"])),
+                '        "title": {},'.format(_str_literal(spec["title"])),
                 '        "sources": [{}],'.format(sources),
                 '        "labels": [{}],'.format(labels),
                 "    },",
